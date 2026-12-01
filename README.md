@@ -2,15 +2,31 @@
 
 YouTubeのプレイリストを起点に動画・ライブのタイトルと概要欄を一括編集するデスクトップアプリ
 
+## ダウンロード
+
+公開版は [GitHub Releases](https://github.com/mizucopo/youtube-playlist-metadata-editor/releases) の Assets から、利用する端末に合う ZIP をダウンロードしてください。
+
+| 端末                 | ZIP の末尾           |
+| -------------------- | -------------------- |
+| Mac（Apple Silicon） | `-macos-arm64.zip`   |
+| Windows（x64）       | `-windows-x64.zip`   |
+| Windows（ARM64）     | `-windows-arm64.zip` |
+
+ZIP を展開し、macOS では `.app`、Windows では `.exe` を開きます。「Google に接続」で、次の手順で用意した OAuth クライアント JSON を選びます。
+
+macOS の初回起動時に開発元を確認できないと表示された場合は、上記の GitHub Releases から入手したことを確認し、Apple の案内を参照してください。[Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)
+
 ## 起動と Google 接続
 
-1. Node.js と Rust は [.node-version](.node-version) と [rust-toolchain.toml](rust-toolchain.toml) の指定を使います。OS ごとの開発依存を用意します。[Tauri の前提条件](https://v2.tauri.app/start/prerequisites/)
-2. Google Cloud プロジェクトで YouTube Data API v3 を有効にし、OAuth の同意画面を設定します。テスト公開のプロジェクトでは、接続する Google アカウントをテストユーザーに追加します。[OAuth クライアントの作成手順](https://developers.google.com/identity/protocols/oauth2/native-app)
-3. 「デスクトップ アプリ」タイプの OAuth クライアントを作成し、JSON をダウンロードします。`npm install` と `npm run tauri dev` でアプリを起動して、「Google に接続」から JSON を選択します。既定のブラウザーで編集するチャンネルへのアクセスを許可します。
+1. Google Cloud プロジェクトで YouTube Data API v3 を有効にし、OAuth の同意画面を設定します。テスト公開のプロジェクトでは、接続する Google アカウントをテストユーザーに追加します。[OAuth クライアントの作成手順](https://developers.google.com/identity/protocols/oauth2/native-app)
+2. 「デスクトップ アプリ」タイプの OAuth クライアントを作成し、JSON をダウンロードします。
+3. 起動したアプリの「Google に接続」から JSON を選択し、既定のブラウザーで編集するチャンネルへのアクセスを許可します。
 
 OAuth クライアント情報とトークンは接続中だけメモリに保持します。アプリを起動し直すと再接続が必要です。最終回の設定はアプリ内にプレイリストごとに保存します。
 
 「接続を解除」では Google Cloud プロジェクトに付与した許可を取り消し、このアプリに保存した最終回の設定と未適用の下書きを消去します。Google アカウント側からも許可を取り消せます。[Google アカウントの接続管理](https://myaccount.google.com/connections)
+
+ソースから起動する場合は、[.node-version](.node-version) と [rust-toolchain.toml](rust-toolchain.toml) の指定および OS ごとの開発依存を用意し、`npm install` と `npm run tauri dev` を実行します。[Tauri の前提条件](https://v2.tauri.app/start/prerequisites/)
 
 ## 編集と保存
 
