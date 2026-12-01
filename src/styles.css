@@ -193,8 +193,8 @@ legend {
   margin-top: 0.3rem;
 }
 
-.account {
-  flex-shrink: 0;
+.account .chip {
+  overflow-wrap: anywhere;
 }
 
 .panel,
@@ -221,6 +221,7 @@ legend {
   margin-bottom: 0.4rem;
 }
 
+.account button,
 .field-row button,
 .template-actions button,
 .list-actions button {
