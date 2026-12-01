@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   descriptionDiff,
   generateDescription,
+  mergeDescription,
   playlistLinks,
   templateLinkDirections,
   type Metadata,
@@ -20,6 +21,8 @@ type Draft = {
   item: PlaylistItem;
   metadata: Metadata;
   descriptionSource: string;
+  generatedDescription: string | null;
+  regenerationBlocked: boolean;
   templateRevision: number | null;
   warnings: string[];
   conflict: Metadata | null;
@@ -31,6 +34,7 @@ const template: TemplateRow[] = [
   { text: "前の動画：{{前の動画}}", selected: true },
   { text: "次の動画：{{次の動画}}", selected: true },
 ];
+const finalVideoStoragePrefix = "final-video:";
 const privacyLabel = {
   public: "公開済み",
   unlisted: "限定公開",
@@ -134,7 +138,13 @@ function isStale(draft: Draft): boolean {
 }
 
 function ready(draft: Draft): boolean {
-  return !draft.conflict && !draft.warnings.length && !isStale(draft) && isChanged(draft);
+  return (
+    !draft.conflict &&
+    !draft.regenerationBlocked &&
+    !draft.warnings.length &&
+    !isStale(draft) &&
+    isChanged(draft)
+  );
 }
 
 function eligible(): Draft[] {
@@ -153,7 +163,7 @@ function refreshPlaylist(): void {
 
 function refreshControls(): void {
   accountButton.disabled = busy;
-  accountButton.textContent = channel ? "切断" : "Google に接続";
+  accountButton.textContent = channel ? "接続を解除" : "Google に接続";
   accountName.hidden = !channel;
   accountName.textContent = channel?.title ?? "";
   playlistUrl.disabled = busy;
@@ -295,6 +305,8 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
   const reset = button("下書きを戻す", "text-button", () => {
     draft.metadata = { ...draft.item.metadata };
     draft.descriptionSource = draft.metadata.description;
+    draft.generatedDescription = null;
+    draft.regenerationBlocked = false;
     draft.templateRevision = null;
     draft.warnings = [];
     draft.error = null;
@@ -375,7 +387,7 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
   });
   draftDescription.addEventListener("input", () => {
     draft.metadata.description = draftDescription.value;
-    draft.descriptionSource = draft.metadata.description;
+    if (draft.generatedDescription === null) draft.descriptionSource = draftDescription.value;
     draft.saved = false;
     draft.error = null;
     refresh();
@@ -431,6 +443,24 @@ function renderBlock(block: HTMLElement, draft: Draft): void {
       accept,
       node("p", "hint", "最新の内容を左側に反映します。下書きを確認してから適用してください。"),
     );
+  } else if (draft.regenerationBlocked) {
+    const keep = button("手入力した下書きを使う", "secondary", () => {
+      draft.descriptionSource = draft.metadata.description;
+      draft.generatedDescription = null;
+      draft.regenerationBlocked = false;
+      draft.templateRevision = null;
+      draft.warnings = [];
+      refreshPlaylist();
+    });
+    keep.disabled = busy;
+    block.append(
+      node(
+        "p",
+        "",
+        "手入力とテンプレートが同じ行にあるため、概要欄を再作成できません。下書きを確認してください。",
+      ),
+      keep,
+    );
   } else if (isStale(draft)) {
     block.textContent = "テンプレート設定が変わりました。全件の下書きを再作成してください。";
   } else if (draft.warnings.length) {
@@ -451,16 +481,27 @@ function renderBlock(block: HTMLElement, draft: Draft): void {
 function acceptLatest(draft: Draft, latest: Metadata): void {
   const previous = draft.item.metadata;
   if (draft.metadata.title === previous.title) draft.metadata.title = latest.title;
-  if (draft.descriptionSource === previous.description) {
-    draft.descriptionSource = latest.description;
-    draft.metadata.description = latest.description;
-    if (playlist && draft.templateRevision !== null && !isStale(draft)) {
-      generateDraftDescription(playlist.items, draft);
-    }
-  }
+  const manual = manualDescription(draft);
+  const merged =
+    manual === null ? null : mergeDescription(previous.description, latest.description, manual);
   draft.item.metadata = { ...latest };
   draft.conflict = null;
   draft.error = null;
+  draft.generatedDescription = null;
+  draft.regenerationBlocked = false;
+  if (merged === null) {
+    draft.templateRevision = null;
+    draft.descriptionSource = draft.metadata.description;
+    draft.warnings = [
+      "概要欄の同じ箇所に変更があります。左側の最新内容と下書きの差分を確認してください。",
+    ];
+    return;
+  }
+  draft.descriptionSource = merged;
+  draft.metadata.description = merged;
+  if (playlist && draft.templateRevision !== null && !isStale(draft)) {
+    generateDraftDescription(playlist.items, draft);
+  }
 }
 
 function renderNewItem(): void {
@@ -549,6 +590,11 @@ function generate(): void {
 }
 
 function generateDraftDescription(items: PlaylistItem[], draft: Draft): void {
+  const source = manualDescription(draft);
+  if (source === null) {
+    draft.regenerationBlocked = true;
+    return;
+  }
   const links = playlistLinks(items, draft.index, finalVideoId);
   let previousVaries = false;
   let nextVaries = false;
@@ -567,8 +613,11 @@ function generateDraftDescription(items: PlaylistItem[], draft: Draft): void {
     }
     return row;
   });
-  const result = generateDescription(draft.descriptionSource, rows, links);
+  const result = generateDescription(source, rows, links);
+  draft.descriptionSource = source;
   draft.metadata.description = result.description;
+  draft.generatedDescription = result.description;
+  draft.regenerationBlocked = false;
   draft.templateRevision = templateRevision;
   draft.warnings = result.warnings;
   if (ambiguous) {
@@ -576,6 +625,15 @@ function generateDraftDescription(items: PlaylistItem[], draft: Draft): void {
   }
   draft.saved = false;
   draft.error = null;
+}
+
+function manualDescription(draft: Draft): string | null {
+  if (draft.generatedDescription === null) return draft.descriptionSource;
+  return mergeDescription(
+    draft.generatedDescription,
+    draft.descriptionSource,
+    draft.metadata.description,
+  );
 }
 
 async function save(targets: Draft[], batch: boolean): Promise<void> {
@@ -598,6 +656,8 @@ async function save(targets: Draft[], batch: boolean): Promise<void> {
           draft.item.metadata = { ...result.metadata };
           draft.metadata = { ...result.metadata };
           draft.descriptionSource = result.metadata.description;
+          draft.generatedDescription = null;
+          draft.regenerationBlocked = false;
           draft.templateRevision = null;
           draft.saved = true;
           tally.saved++;
@@ -641,7 +701,7 @@ function setPlaylist(result: Playlist | null): void {
   finalVideoId = null;
   if (result) {
     try {
-      finalVideoId = localStorage.getItem(`final-video:${result.id}`);
+      finalVideoId = localStorage.getItem(finalVideoStoragePrefix + result.id);
     } catch {
       displayNotice("最終回の設定を読み取れませんでした。", true);
     }
@@ -658,6 +718,8 @@ function setPlaylist(result: Playlist | null): void {
         index,
         metadata: { ...item.metadata },
         descriptionSource: item.metadata.description,
+        generatedDescription: null,
+        regenerationBlocked: false,
         templateRevision: null,
         warnings: [],
         conflict: null,
@@ -699,8 +761,11 @@ async function toggleAccount(): Promise<void> {
     return;
   }
   if (
-    [...drafts.values()].some(isChanged) &&
-    !(await confirmAction("Google から切断", "未適用の下書きは消去されます。", "切断"))
+    !(await confirmAction(
+      "Google の接続を解除",
+      "Google Cloud プロジェクトへのアクセス許可を取り消します。未適用の下書きとこのアプリに保存された最終回の設定も消去します。",
+      "許可を取り消す",
+    ))
   )
     return;
   markBusy(true);
@@ -709,6 +774,10 @@ async function toggleAccount(): Promise<void> {
     channel = null;
     displayNotice("");
     setPlaylist(null);
+    playlistUrl.value = "";
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(finalVideoStoragePrefix)) localStorage.removeItem(key);
+    }
   } catch (error) {
     displayNotice(errorMessage(error), true);
   } finally {
@@ -780,7 +849,7 @@ addTemplate.addEventListener("click", () => {
 finalSelect.addEventListener("change", () => {
   if (!playlist) return;
   finalVideoId = finalSelect.value || null;
-  const key = `final-video:${playlist.id}`;
+  const key = finalVideoStoragePrefix + playlist.id;
   try {
     if (finalVideoId) localStorage.setItem(key, finalVideoId);
     else localStorage.removeItem(key);

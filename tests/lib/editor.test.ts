@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   descriptionDiff,
   generateDescription,
+  mergeDescription,
   playlistLinks,
   type PlaylistItem,
 } from "../../src/lib/editor.js";
@@ -139,13 +140,36 @@ describe("description template", () => {
     expect(result.warnings).toHaveLength(4);
   });
 
-  it("recognizes the original link heading after a template label change", () => {
-    const result = generateDescription(
-      "前の動画：旧リンク\n本文",
-      [{ text: "前回：{{前の動画}}", selected: true }],
-      { ...noLinks, previous: "01" },
+  it("keeps headings that differ from the selected template heading", () => {
+    const description = "前の動画：旧リンク\n本文";
+    const customTemplate = [{ text: "前回：{{前の動画}}", selected: true }];
+    const result = generateDescription(description, customTemplate, { ...noLinks, previous: "01" });
+    expect(result).toEqual({
+      description: `${description}\n前回：https://youtu.be/01`,
+      warnings: [],
+    });
+    expect(generateDescription(description, customTemplate, noLinks).description).toBe(description);
+  });
+});
+
+describe("description merge", () => {
+  it("undoes a generated line replacement and retains a manual edit elsewhere for regeneration", () => {
+    const source = "本文\n次の動画：旧リンク\n00:00 開始";
+    const generated = "本文\n次の動画：https://youtu.be/03\n00:00 開始";
+    const edited = `${generated}\n手入力の追記`;
+    expect(mergeDescription(generated, source, edited)).toBe(`${source}\n手入力の追記`);
+  });
+
+  it("merges a remote append with a manual edit before generating a new preview", () => {
+    const before = "本文\n00:00 開始";
+    expect(mergeDescription(before, `${before}\nStudio の追記`, "修正した本文\n00:00 開始")).toBe(
+      "修正した本文\n00:00 開始\nStudio の追記",
     );
-    expect(result).toEqual({ description: "前回：https://youtu.be/01\n本文", warnings: [] });
+  });
+
+  it("requires review when both edits change the same line or insert into the same gap", () => {
+    expect(mergeDescription("本文", "自分の編集", "Studio の編集")).toBeNull();
+    expect(mergeDescription("本文", "本文\nA", "本文\nB")).toBeNull();
   });
 });
 

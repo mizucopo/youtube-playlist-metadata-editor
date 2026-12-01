@@ -50,7 +50,11 @@ async fn connect_google(
 
 #[tauri::command]
 async fn disconnect_google(state: State<'_, AppState>) -> Result<(), String> {
-    *state.connection.lock().await = None;
+    let mut connection = state.connection.lock().await;
+    if let Some(active) = connection.as_ref() {
+        active.session.revoke(&state.client).await?;
+        *connection = None;
+    }
     Ok(())
 }
 

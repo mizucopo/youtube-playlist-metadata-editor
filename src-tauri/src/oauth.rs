@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use tokio::{net::TcpListener, sync::mpsc, time::timeout};
 
 const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
+const REVOKE_ENDPOINT: &str = "https://oauth2.googleapis.com/revoke";
 const YOUTUBE_SCOPE: &str = "https://www.googleapis.com/auth/youtube.force-ssl";
 
 #[derive(Deserialize)]
@@ -35,6 +36,34 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    pub(crate) async fn revoke(&self, client: &Client) -> Result<(), String> {
+        let token = self
+            .token
+            .refresh_token
+            .as_deref()
+            .unwrap_or(&self.token.access_token);
+        let response = client
+            .post(REVOKE_ENDPOINT)
+            .form(&[("token", token)])
+            .send()
+            .await
+            .map_err(
+                |_| "Google に接続できませんでした。アクセス許可の取り消しを再試行してください。",
+            )?;
+        if response.status().is_success() {
+            return Ok(());
+        }
+        if response.status() == StatusCode::BAD_REQUEST
+            && response
+                .json::<serde_json::Value>()
+                .await
+                .is_ok_and(|body| body["error"] == "invalid_token")
+        {
+            return Ok(());
+        }
+        Err("Google のアクセス許可を取り消せませんでした。再試行してください。".into())
+    }
+
     pub(crate) async fn access_token(&mut self, client: &Client) -> Result<&str, String> {
         if Instant::now() >= self.refresh_after {
             let refresh_token =

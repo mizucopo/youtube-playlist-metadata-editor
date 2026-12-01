@@ -51,7 +51,7 @@ export function playlistLinks(
 }
 
 type DescriptionLine = { text: string; ending: string; removed?: true };
-type TemplateRule = { heading: string; headings: string[]; replacement: string | null };
+type TemplateRule = { heading: string; replacement: string | null };
 
 const PREVIOUS_HEADING = "前の動画";
 const NEXT_HEADING = "次の動画";
@@ -92,7 +92,6 @@ function templateRules(
   warnings: string[],
 ): TemplateRule[] {
   const rules: TemplateRule[] = [];
-  const configuredHeadings = new Set(template.map((row) => lineHeading(row.text)));
   for (const row of template) {
     if (!row.selected || row.text.trim() === "") {
       continue;
@@ -103,13 +102,6 @@ function templateRules(
       continue;
     }
     const { previous, next } = templateLinkDirections(row.text);
-    const headings = [heading];
-    if (previous && !configuredHeadings.has(PREVIOUS_HEADING)) {
-      headings.push(PREVIOUS_HEADING);
-    }
-    if (next && !configuredHeadings.has(NEXT_HEADING)) {
-      headings.push(NEXT_HEADING);
-    }
     const omit = (previous && links.previous === null) || (next && links.final);
     const replacement = omit
       ? null
@@ -122,7 +114,7 @@ function templateRules(
             NEXT_TOKEN,
             links.next === null ? UNPUBLISHED : `https://youtu.be/${links.next}`,
           );
-    rules.push({ heading, headings, replacement });
+    rules.push({ heading, replacement });
   }
   return rules;
 }
@@ -174,14 +166,14 @@ export function generateDescription(
   }
 
   const rules = templateRules(template, links, warnings);
-  const templateHeadingCounts = countHeadings(rules.flatMap((rule) => rule.headings));
+  const templateHeadingCounts = countHeadings(rules.map((rule) => rule.heading));
   const appended: string[] = [];
   for (const rule of rules) {
-    if (rule.headings.some((heading) => (templateHeadingCounts.get(heading) ?? 0) > 1)) {
+    if ((templateHeadingCounts.get(rule.heading) ?? 0) > 1) {
       warnings.push(`テンプレートの「${rule.heading}」の照合先が重複しています。`);
       continue;
     }
-    const matches = rule.headings.flatMap((heading) => linesByHeading.get(heading) ?? []);
+    const matches = linesByHeading.get(rule.heading) ?? [];
     if (matches.length > 1) {
       warnings.push(`概要欄に「${rule.heading}」の候補が複数あります。該当行を確認してください。`);
       continue;
@@ -247,6 +239,46 @@ function matchingLines(before: string[], after: string[]): LineMatch[] {
 
 function splitForDiff(description: string): string[] {
   return description === "" ? [] : description.split(/\r\n|\r|\n/u);
+}
+
+type LineEdit = { start: number; end: number; replacement: string[] };
+
+function lineEdits(before: string[], after: string[]): LineEdit[] {
+  const matches = matchingLines(before, after);
+  matches.push([before.length, after.length]);
+  const edits: LineEdit[] = [];
+  let start = 0;
+  let replacementStart = 0;
+  for (const [end, replacementEnd] of matches) {
+    if (start !== end || replacementStart !== replacementEnd) {
+      edits.push({ start, end, replacement: after.slice(replacementStart, replacementEnd) });
+    }
+    start = end + 1;
+    replacementStart = replacementEnd + 1;
+  }
+  return edits;
+}
+
+/** Combine line changes from the same base. Overlaps require a human decision. */
+export function mergeDescription(base: string, first: string, second: string): string | null {
+  if (first === base || first === second) return second;
+  if (second === base) return first;
+  const lines = splitForDiff(base);
+  const edits = lineEdits(lines, splitForDiff(first)).concat(
+    lineEdits(lines, splitForDiff(second)),
+  );
+  edits.sort((left, right) => left.start - right.start || left.end - right.end);
+  const merged: string[] = [];
+  let copied = 0;
+  let previousInsertion = -1;
+  for (const { start, end, replacement } of edits) {
+    if (start < copied || (start === end && start === previousInsertion)) return null;
+    merged.push(...lines.slice(copied, start), ...replacement);
+    copied = end;
+    previousInsertion = start === end ? start : -1;
+  }
+  merged.push(...lines.slice(copied));
+  return merged.join(base.match(/\r\n|\r|\n/u)?.[0] ?? "\n");
 }
 
 function markChanges<Kind extends "added" | "removed">(
