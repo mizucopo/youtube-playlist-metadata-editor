@@ -164,8 +164,9 @@ function refreshPlaylist(): void {
 function refreshControls(): void {
   accountButton.disabled = busy;
   accountButton.textContent = channel ? "接続を解除" : "Google に接続";
+  accountButton.classList.toggle("secondary", !channel);
   accountName.hidden = !channel;
-  accountName.textContent = channel?.title ?? "";
+  accountName.textContent = channel ? `ログイン中: ${channel.title}` : "";
   playlistUrl.disabled = busy;
   loadButton.disabled = busy || !channel;
   query("#load-hint").textContent = channel
