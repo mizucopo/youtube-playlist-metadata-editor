@@ -16,6 +16,7 @@
         "width": 1240,
         "height": 850,
         "minWidth": 640,
+        "maxWidth": 1440,
         "minHeight": 480
       }
     ],
