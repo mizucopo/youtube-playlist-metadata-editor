@@ -149,7 +149,8 @@ legend {
 }
 
 .app-shell {
-  width: min(100%, 103rem);
+  /* Keep the layout within the window's normal resize limit, even when maximized. */
+  max-width: 1440px;
   padding: 1.45rem clamp(1.25rem, 3.1vw, 3rem) 1.5rem;
   margin: 0 auto;
 }
@@ -192,8 +193,8 @@ legend {
   margin-top: 0.3rem;
 }
 
-.account {
-  flex-shrink: 0;
+.account .chip {
+  overflow-wrap: anywhere;
 }
 
 .panel,
@@ -220,6 +221,7 @@ legend {
   margin-bottom: 0.4rem;
 }
 
+.account button,
 .field-row button,
 .template-actions button,
 .list-actions button {
