@@ -1,28 +1,110 @@
 <!doctype html>
-<html lang="en">
+<html lang="ja">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="/src/styles.css" />
-    <title>YouTube Playlist Metadata Editor</title>
+    <title>YouTube プレイリスト編集</title>
     <script type="module" src="/src/main.ts" defer></script>
   </head>
   <body>
     <main class="app-shell">
-      <section class="intro">
-        <p class="eyebrow">Tauri Desktop App</p>
-        <h1>YouTube Playlist Metadata Editor</h1>
+      <header class="intro">
+        <div>
+          <h1>YouTube タイトル・概要欄の一括編集</h1>
+          <p>プレイリスト順に動画・ライブを比較して編集します。</p>
+        </div>
+        <div class="account">
+          <span id="account-name" class="chip" hidden></span>
+          <button id="account-button" class="secondary" type="button">Google に接続</button>
+        </div>
+      </header>
+
+      <section class="settings panel" aria-label="プレイリストの設定">
+        <form id="playlist-form" class="settings-column">
+          <label for="playlist-url">プレイリスト URL</label>
+          <div class="field-row">
+            <input
+              id="playlist-url"
+              type="url"
+              placeholder="https://www.youtube.com/playlist?list=…"
+              required
+            />
+            <button id="load-button">読み込む</button>
+          </div>
+          <p class="hint" id="load-hint">Google に接続してプレイリストを読み込んでください。</p>
+        </form>
+
+        <div class="settings-column">
+          <fieldset>
+            <legend>概要欄テンプレート</legend>
+            <div id="template-rows" class="template-rows"></div>
+          </fieldset>
+          <div class="template-actions">
+            <button id="add-template-row" class="text-button" type="button">＋ 行を追加</button>
+            <button id="generate-button" class="secondary" type="button">全件の下書きを作成</button>
+          </div>
+          <p class="hint">選んだ行を更新します。元にない共通行は概要欄の末尾に追加します。</p>
+        </div>
       </section>
 
-      <form class="greeting-form" id="greeting-form">
-        <label for="greeting-name">Name</label>
-        <div class="input-row">
-          <input id="greeting-name" name="name" autocomplete="name" value="Tauri" />
-          <button type="submit">Greet</button>
+      <div class="final-setting panel" id="final-setting" hidden>
+        <label for="final-video">このプレイリストの最終回</label>
+        <select id="final-video"></select>
+        <p class="hint" id="final-hint"></p>
+      </div>
+
+      <p id="notice" class="notice" role="status" hidden></p>
+
+      <section class="playlist" id="playlist" aria-labelledby="playlist-title" hidden>
+        <header class="list-header">
+          <div class="list-heading">
+            <h2 id="playlist-title">プレイリスト内のコンテンツ</h2>
+            <span id="video-count" class="hint"></span>
+          </div>
+          <div class="list-actions">
+            <span id="pending-count" class="chip pending"></span>
+            <button id="retry-button" class="secondary" type="button" hidden></button>
+            <button id="apply-all-button" class="primary-alt" type="button"></button>
+          </div>
+        </header>
+        <p id="batch-result" class="hint batch-result" role="status" hidden></p>
+        <div class="column-header comparison">
+          <span><strong>編集前</strong> YouTube 上の現在の内容</span>
+          <span><strong>編集後</strong> 編集できる下書き</span>
+        </div>
+        <div id="playlist-items" class="items"></div>
+        <div id="new-item"></div>
+        <p class="hint footer">下書きを確認し、「適用」を押すと YouTube に保存します。</p>
+      </section>
+    </main>
+
+    <dialog id="credentials-dialog">
+      <form id="credentials-form" method="dialog">
+        <h2>Google に接続</h2>
+        <p>
+          Google Cloud で取得したデスクトップ アプリ用の OAuth クライアント JSON
+          を選択してください。
+        </p>
+        <label for="credentials-file">OAuth クライアント JSON</label>
+        <input type="file" id="credentials-file" accept=".json,application/json" required />
+        <p class="error" id="credentials-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button id="cancel-connect" class="secondary" type="button">キャンセル</button>
+          <button id="connect-button" type="submit">ブラウザーで認証</button>
         </div>
       </form>
+    </dialog>
 
-      <output class="greeting-output" id="greeting-output" for="greeting-name"></output>
-    </main>
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-message"></p>
+        <div class="dialog-actions">
+          <button class="secondary" value="cancel" autofocus>キャンセル</button>
+          <button id="confirm-button" value="confirm"></button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>
