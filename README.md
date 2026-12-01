@@ -14,6 +14,8 @@ YouTubeのプレイリストを起点に動画・ライブのタイトルと概�
 
 ZIP を展開し、macOS では `.app`、Windows では `.exe` を開きます。「Google に接続」で、次の手順で用意した OAuth クライアント JSON を選びます。
 
+Windows 版の起動には Microsoft Edge WebView2 Runtime が必要です。未インストールの場合は、Microsoft の配布ページにある「Evergreen ブートストラップ」からインストーラーを入手して実行してください。[WebView2 Runtime のダウンロード](https://developer.microsoft.com/ja-jp/microsoft-edge/webview2/#download-section)
+
 macOS の初回起動時に開発元を確認できないと表示された場合は、上記の GitHub Releases から入手したことを確認し、Apple の案内を参照してください。[Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)
 
 ## 起動と Google 接続
