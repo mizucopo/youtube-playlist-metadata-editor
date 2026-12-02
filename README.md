@@ -11,12 +11,29 @@ YouTubeのプレイリストを起点に動画・ライブのタイトルと概�
 | Mac（Apple Silicon） | `-macos-arm64.zip`   |
 | Windows（x64）       | `-windows-x64.zip`   |
 | Windows（ARM64）     | `-windows-arm64.zip` |
+| Linux（x86_64）      | `-linux-x86_64.zip`  |
 
-ZIP を展開し、macOS では `.app`、Windows では `.exe` を開きます。「Google に接続」で、次の手順で用意した OAuth クライアント JSON を選びます。
+ZIP を展開し、macOS では `.app`、Windows では `.exe` を開きます。Linux では下記の手順で起動します。「Google に接続」で、次の手順で用意した OAuth クライアント JSON を選びます。
 
 Windows 版の起動には Microsoft Edge WebView2 Runtime が必要です。未インストールの場合は、Microsoft の配布ページにある「Evergreen ブートストラップ」からインストーラーを入手して実行してください。[WebView2 Runtime のダウンロード](https://developer.microsoft.com/ja-jp/microsoft-edge/webview2/#download-section)
 
 macOS の初回起動時に開発元を確認できないと表示された場合は、上記の GitHub Releases から入手したことを確認し、Apple の案内を参照してください。[Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)
+
+### Linux（x86_64）での起動
+
+Linux 版は Ubuntu 22.04 x86_64 でビルドしています。実行にはデスクトップセッションと WebKitGTK 4.1、GTK 3、libxdo が必要です。Google への接続には、既定の Web ブラウザーを設定してください。
+
+Ubuntu 22.04 での起動手順です。`<version>` はダウンロードした ZIP のバージョンに置き換えます。
+
+```bash
+sudo apt update
+sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libxdo3 xdg-utils unzip
+unzip 'youtube-playlist-metadata-editor-<version>-linux-x86_64.zip' -d playlist-editor
+cd playlist-editor
+./youtube-playlist-metadata-editor
+```
+
+展開ツールが実行権限を保持しなかった場合は、`chmod +x youtube-playlist-metadata-editor` を実行してから起動します。
 
 ## 起動と Google 接続
 
