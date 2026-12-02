@@ -48,14 +48,19 @@ impl GoogleState {
 enum GoogleConnection {
     Connected { channel: Channel },
     Disconnected,
-    Reauthorize,
+    Reauthorize { message: Option<&'static str> },
     Retry { message: Option<&'static str> },
 }
 
 async fn clear_connection(connection: &mut Option<Connection>) -> Result<(), &'static str> {
-    credential_store::clear().await?;
     *connection = None;
-    Ok(())
+    credential_store::clear().await
+}
+
+async fn reauthorize(connection: &mut Option<Connection>) -> GoogleConnection {
+    GoogleConnection::Reauthorize {
+        message: clear_connection(connection).await.err(),
+    }
 }
 
 #[tauri::command]
@@ -123,12 +128,7 @@ async fn restore_connection(
 
 async fn unrestored(connection: &mut Option<Connection>, error: TokenError) -> GoogleConnection {
     match error {
-        TokenError::Reauthorize => match clear_connection(connection).await {
-            Ok(()) => GoogleConnection::Reauthorize,
-            Err(message) => GoogleConnection::Retry {
-                message: Some(message),
-            },
-        },
+        TokenError::Reauthorize => reauthorize(connection).await,
         TokenError::Retry(_) => GoogleConnection::Retry { message: None },
     }
 }
@@ -165,16 +165,35 @@ async fn connect_google(
 async fn disconnect_google(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-) -> Result<(), String> {
+) -> Result<(), OperationError> {
     let mut google = state.google.lock().await;
-    google.claim_credentials(&app).await?;
+    google
+        .claim_credentials(&app)
+        .await
+        .map_err(OperationError::message)?;
     if let Some(active) = google.connection.as_ref() {
-        active.session.grant.revoke(&state.client).await?;
-    } else if let Some(grant) = credential_store::load().await? {
-        grant.revoke(&state.client).await?;
+        active
+            .session
+            .grant
+            .revoke(&state.client)
+            .await
+            .map_err(OperationError::message)?;
+    } else if let Some(grant) = credential_store::load()
+        .await
+        .map_err(OperationError::message)?
+    {
+        grant
+            .revoke(&state.client)
+            .await
+            .map_err(OperationError::message)?;
     }
-    clear_connection(&mut google.connection).await?;
-    Ok(())
+    clear_connection(&mut google.connection)
+        .await
+        .map_err(|message| {
+            OperationError::Connection(GoogleConnection::Reauthorize {
+                message: Some(message),
+            })
+        })
 }
 
 #[tauri::command]
@@ -242,10 +261,7 @@ async fn youtube_access(
     match session.access_token(client).await {
         Ok(token) => Ok((token.to_owned(), channel.id.clone())),
         Err(TokenError::Reauthorize) => {
-            clear_connection(connection)
-                .await
-                .map_err(OperationError::message)?;
-            Err(OperationError::Connection(GoogleConnection::Reauthorize))
+            Err(OperationError::Connection(reauthorize(connection).await))
         }
         Err(TokenError::Retry(message)) => Err(OperationError::message(message)),
     }

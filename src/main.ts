@@ -12,9 +12,11 @@ import {
 } from "./lib/editor.js";
 
 type Channel = { id: string; title: string };
+type Reauthorization = { status: "reauthorize"; message?: string | null };
 type GoogleConnection =
   | { status: "connected"; channel: Channel }
-  | { status: "disconnected" | "reauthorize" }
+  | { status: "disconnected" }
+  | Reauthorization
   | { status: "retry"; message?: string | null };
 type Playlist = { id: string; items: PlaylistItem[] };
 type ApplyResult = { kind: "saved" | "conflict"; metadata: Metadata };
@@ -39,6 +41,7 @@ const template: TemplateRow[] = [
   { text: "次の動画：{{次の動画}}", selected: true },
 ];
 const finalVideoStoragePrefix = "final-video:";
+const savedGoogleConnectionKey = "saved-google-connection";
 const reauthorizationNotice =
   "Google の接続が失効したため、未適用の下書きと最終回の設定を消去しました。「Google に接続」から再ログインしてください。";
 const privacyLabel = {
@@ -122,7 +125,7 @@ function errorMessage(error: unknown): string {
   return typeof error === "string" ? error : "操作を完了できませんでした。";
 }
 
-function isReauthorizationError(error: unknown): boolean {
+function isReauthorizationError(error: unknown): error is Reauthorization {
   return (
     typeof error === "object" &&
     error !== null &&
@@ -689,7 +692,7 @@ async function save(targets: Draft[], batch: boolean): Promise<void> {
         draft.error = null;
       } catch (error) {
         if (isReauthorizationError(error)) {
-          resetGoogleConnection(reauthorizationNotice);
+          showReauthorization(error);
           return;
         }
         draft.error = errorMessage(error);
@@ -760,20 +763,45 @@ function setPlaylist(result: Playlist | null): void {
   renderPlaylist();
 }
 
-function resetGoogleConnection(message = ""): void {
+function resetGoogleConnection(message = "", cleanupPending = false): void {
   channel = null;
-  restoreStatus = null;
+  restoreStatus = cleanupPending ? "retry" : null;
   setPlaylist(null);
   playlistUrl.value = "";
   try {
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith(finalVideoStoragePrefix)) localStorage.removeItem(key);
     }
+    localStorage.removeItem(savedGoogleConnectionKey);
   } catch {
     displayNotice(`${message} 最終回の設定を消去できませんでした。`.trimStart(), true);
     return;
   }
   displayNotice(message, Boolean(message));
+}
+
+function showReauthorization(result: Reauthorization): void {
+  resetGoogleConnection(
+    result.message ? `Google の接続を終了しました。${result.message}` : reauthorizationNotice,
+    Boolean(result.message),
+  );
+}
+
+function rememberGoogleConnection(): void {
+  try {
+    // The nonsensitive marker lets the next run finish cleanup if the app quit mid-disconnect.
+    localStorage.setItem(savedGoogleConnectionKey, "1");
+  } catch {
+    // The application can still connect when the webview's local storage is unavailable.
+  }
+}
+
+function wasGoogleConnectionSaved(): boolean {
+  try {
+    return localStorage.getItem(savedGoogleConnectionKey) !== null;
+  } catch {
+    return false;
+  }
 }
 
 async function load(): Promise<void> {
@@ -791,7 +819,7 @@ async function load(): Promise<void> {
     setPlaylist(result);
   } catch (error) {
     if (isReauthorizationError(error)) {
-      resetGoogleConnection(reauthorizationNotice);
+      showReauthorization(error);
     } else {
       displayNotice(errorMessage(error), true);
     }
@@ -811,9 +839,10 @@ async function restoreGoogle(): Promise<void> {
   switch (result.status) {
     case "connected":
       channel = result.channel;
+      rememberGoogleConnection();
       break;
     case "reauthorize":
-      resetGoogleConnection(reauthorizationNotice);
+      showReauthorization(result);
       break;
     case "retry":
       restoreStatus = "retry";
@@ -824,6 +853,7 @@ async function restoreGoogle(): Promise<void> {
       );
       break;
     case "disconnected":
+      if (wasGoogleConnectionSaved()) resetGoogleConnection();
       break;
   }
   markBusy(false);
@@ -850,7 +880,11 @@ async function toggleAccount(): Promise<void> {
     await invoke("disconnect_google");
     resetGoogleConnection();
   } catch (error) {
-    displayNotice(errorMessage(error), true);
+    if (isReauthorizationError(error)) {
+      showReauthorization(error);
+    } else {
+      displayNotice(errorMessage(error), true);
+    }
   } finally {
     markBusy(false);
   }
@@ -883,6 +917,7 @@ async function connect(): Promise<void> {
     channel = await invoke<Channel>("connect_google", {
       credentials: { client_id: installed.client_id, client_secret: installed.client_secret },
     });
+    rememberGoogleConnection();
     credentialsForm.reset();
     credentialsDialog.close();
     displayNotice(`${channel.title} に接続しました。`);
