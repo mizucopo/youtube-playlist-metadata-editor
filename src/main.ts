@@ -265,14 +265,12 @@ function itemCard(
 function renderItem(item: PlaylistItem, index: number): HTMLElement {
   const { card, title, state } = itemCard(index, item);
   const body = node("div", "comparison item-body");
-  const original = node("div");
-  const originalTitle = node("div", "original");
-  const originalDescription = node("div", "original description");
-  originalTitle.textContent = item.metadata.title;
-  originalDescription.textContent = item.metadata.description;
-  original.append(fieldLabel("タイトル"), originalTitle, fieldLabel("概要欄"), originalDescription);
-  const editor = node("div", "draft-column");
-  body.append(original, editor);
+  const originalTitle = node("div", "original", item.metadata.title);
+  const originalTitleField = node("div");
+  originalTitleField.append(fieldLabel("タイトル"), originalTitle);
+  const originalDescription = node("div", "original description", item.metadata.description);
+  const originalDescriptionField = node("div", "description-field");
+  originalDescriptionField.append(fieldLabel("概要欄"), originalDescription);
   card.append(body);
 
   const draft = item.videoId ? drafts.get(item.videoId) : undefined;
@@ -281,7 +279,11 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
       item.unavailableReason ??
       (draft ? `同じ動画は ${draft.index + 1} 行目で編集できます。` : "この項目は取得できません。");
     state.textContent = "編集不可";
-    editor.append(node("p", "hint", reason));
+    const original = node("div");
+    original.append(originalTitleField, originalDescriptionField);
+    const unavailable = node("div", "draft-column");
+    unavailable.append(node("p", "hint", reason));
+    body.append(original, unavailable);
     if (draft) {
       rowRefreshers.push(() => {
         title.textContent = draft.item.metadata.title;
@@ -294,9 +296,14 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
 
   const draftTitle = node("input");
   draftTitle.id = `draft-title-${index}`;
+  const draftTitleField = node("div");
+  draftTitleField.append(fieldLabel("タイトル", draftTitle), draftTitle);
   const draftDescription = node("textarea");
   draftDescription.id = `draft-description-${index}`;
-  draftDescription.rows = 5;
+  const draftDescriptionBox = node("div", "draft-description");
+  draftDescriptionBox.append(draftDescription);
+  const draftDescriptionField = node("div", "description-field");
+  draftDescriptionField.append(fieldLabel("概要欄", draftDescription), draftDescriptionBox);
   const actions = node("div", "item-actions");
   const policy = node(
     "span",
@@ -317,13 +324,15 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
   const apply = button("適用", "", () => void save([draft], false));
   actions.append(policy, reset, apply);
   const block = node("div", "block-message");
-  editor.append(
-    fieldLabel("タイトル", draftTitle),
-    draftTitle,
-    fieldLabel("概要欄", draftDescription),
-    draftDescription,
-    block,
-    actions,
+  const footer = node("div", "draft-footer");
+  footer.append(block, actions);
+  body.classList.add("editable-comparison");
+  body.append(
+    originalTitleField,
+    draftTitleField,
+    originalDescriptionField,
+    draftDescriptionField,
+    footer,
   );
 
   const diffDetails = node("details", "diff-details");

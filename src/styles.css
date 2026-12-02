@@ -123,12 +123,6 @@ input::placeholder {
   color: #65728b;
 }
 
-textarea {
-  display: block;
-  min-height: 7.6rem;
-  resize: vertical;
-}
-
 label,
 legend,
 .field-label {
@@ -388,6 +382,23 @@ legend {
   padding-left: 0.95rem;
 }
 
+.editable-comparison {
+  position: relative;
+  gap: 0 2.1rem;
+}
+
+.editable-comparison::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.65rem;
+  left: 50%;
+  border-left: 1px solid var(--border);
+}
+
+.draft-footer {
+  grid-column: 2;
+}
+
 .field-label {
   margin-bottom: 0.17rem;
   color: #475878;
@@ -409,6 +420,31 @@ legend {
 
 .description.original {
   min-height: 7.6rem;
+}
+
+.description-field {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding-top: 0.32rem;
+}
+
+.editable-comparison .description.original {
+  /* Leave five lines of space at the inherited line height of 1.5. */
+  padding-bottom: calc(0.45rem + 7.5em);
+}
+
+.draft-description {
+  position: relative;
+}
+
+.draft-description textarea {
+  /* Fill the row sized by the original description. */
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  padding: 0.45rem 0.58rem;
+  overflow: auto;
+  resize: none;
 }
 
 .title-changed {
