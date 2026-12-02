@@ -68,15 +68,21 @@ pub(crate) enum ApplyResult {
 }
 
 #[derive(Debug)]
-pub(crate) struct ApiError(String);
+pub(crate) enum ApiError {
+    Message(String),
+    Unauthorized,
+}
 
 impl ApiError {
     fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self::Message(message.into())
     }
 
     pub(crate) fn message(&self) -> &str {
-        &self.0
+        match self {
+            Self::Message(message) => message,
+            Self::Unauthorized => "Google の認証で YouTube API を利用できませんでした。",
+        }
     }
 }
 
@@ -561,6 +567,9 @@ async fn json_response<T: DeserializeOwned>(response: reqwest::Response) -> Resu
     if status.is_success() {
         return Ok(response.json().await?);
     }
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(ApiError::Unauthorized);
+    }
     let response = response.json::<ErrorResponse>().await.ok();
     let reason = response
         .as_ref()
@@ -585,7 +594,6 @@ async fn json_response<T: DeserializeOwned>(response: reqwest::Response) -> Resu
             "YouTube が概要欄を受け付けませんでした。内容を確認してください。"
         }
         (_, Some("invalidTags")) => "YouTube が動画の既存のタグを受け付けませんでした。",
-        (StatusCode::UNAUTHORIZED, _) => "Google の認証が無効です。接続し直してください。",
         (StatusCode::FORBIDDEN, _) => "YouTube API が操作を許可しませんでした。",
         (StatusCode::TOO_MANY_REQUESTS, _) => {
             "YouTube API への要求が多すぎます。時間をおいて再試行してください。"
@@ -665,6 +673,21 @@ mod tests {
         url: Url,
         headers: HashMap<String, String>,
         body: Vec<u8>,
+    }
+
+    #[test]
+    fn only_unauthorized_http_responses_signal_token_refresh() {
+        tauri::async_runtime::block_on(async {
+            for (status, unauthorized) in [(401, true), (403, false), (503, false)] {
+                let response = axum::http::Response::builder()
+                    .status(status)
+                    .body("{}")
+                    .unwrap()
+                    .into();
+                let result = json_response::<Value>(response).await;
+                assert_eq!(matches!(result, Err(ApiError::Unauthorized)), unauthorized);
+            }
+        });
     }
 
     fn with_mock_api(

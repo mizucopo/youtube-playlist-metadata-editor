@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::{
     Router,
@@ -8,18 +8,73 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::{net::TcpListener, sync::mpsc, time::timeout};
+
+use crate::credential_store;
 
 const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 const REVOKE_ENDPOINT: &str = "https://oauth2.googleapis.com/revoke";
 const YOUTUBE_SCOPE: &str = "https://www.googleapis.com/auth/youtube.force-ssl";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Credentials {
     client_id: String,
     client_secret: String,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct StoredGrant {
+    credentials: Credentials,
+    refresh_token: String,
+}
+
+impl StoredGrant {
+    fn replace_refresh_token(&mut self, replacement: Option<String>) -> bool {
+        if let Some(replacement) = replacement
+            && !replacement.is_empty()
+            && replacement != self.refresh_token
+        {
+            self.refresh_token = replacement;
+            true
+        } else {
+            false
+        }
+    }
+
+    async fn refresh(&self, client: &Client) -> Result<TokenResponse, TokenError> {
+        fetch_token(
+            client,
+            &self.credentials,
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", &self.refresh_token),
+            ],
+        )
+        .await
+    }
+
+    pub(crate) async fn revoke(&self, client: &Client) -> Result<(), String> {
+        let response = client
+            .post(REVOKE_ENDPOINT)
+            .form(&[("token", self.refresh_token.as_str())])
+            .send()
+            .await
+            .map_err(
+                |_| "Google に接続できませんでした。アクセス許可の取り消しを再試行してください。",
+            )?;
+        if response.status().is_success()
+            || (response.status() == StatusCode::BAD_REQUEST
+                && response
+                    .json::<OAuthError>()
+                    .await
+                    .is_ok_and(|body| body.error == "invalid_token"))
+        {
+            return Ok(());
+        }
+        Err("Google のアクセス許可を取り消せませんでした。再試行してください。".into())
+    }
 }
 
 #[derive(Deserialize)]
@@ -29,68 +84,90 @@ struct TokenResponse {
     refresh_token: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct OAuthError {
+    error: String,
+}
+
+#[derive(Debug)]
+pub(crate) enum TokenError {
+    Reauthorize,
+    Retry(String),
+}
+
 pub(crate) struct Session {
-    credentials: Credentials,
-    token: TokenResponse,
-    refresh_after: Instant,
+    pub(crate) grant: StoredGrant,
+    access_token: String,
+    refresh_after: RenewalDeadline,
+    grant_changed: bool,
 }
 
 impl Session {
-    pub(crate) async fn revoke(&self, client: &Client) -> Result<(), String> {
-        let token = self
-            .token
-            .refresh_token
-            .as_deref()
-            .unwrap_or(&self.token.access_token);
-        let response = client
-            .post(REVOKE_ENDPOINT)
-            .form(&[("token", token)])
-            .send()
-            .await
-            .map_err(
-                |_| "Google に接続できませんでした。アクセス許可の取り消しを再試行してください。",
-            )?;
-        if response.status().is_success() {
-            return Ok(());
+    fn new(mut grant: StoredGrant, token: TokenResponse, first_save: bool) -> Self {
+        let rotated = grant.replace_refresh_token(token.refresh_token);
+        Self {
+            grant,
+            access_token: token.access_token,
+            refresh_after: RenewalDeadline::new(token.expires_in),
+            grant_changed: first_save || rotated,
         }
-        if response.status() == StatusCode::BAD_REQUEST
-            && response
-                .json::<serde_json::Value>()
-                .await
-                .is_ok_and(|body| body["error"] == "invalid_token")
-        {
-            return Ok(());
-        }
-        Err("Google のアクセス許可を取り消せませんでした。再試行してください。".into())
     }
 
-    pub(crate) async fn access_token(&mut self, client: &Client) -> Result<&str, String> {
-        if Instant::now() >= self.refresh_after {
-            let refresh_token =
-                self.token.refresh_token.as_deref().ok_or(
-                    "接続の有効期限が切れました。切断してから Google に再接続してください。",
-                )?;
-            let mut renewed = fetch_token(
-                client,
-                &self.credentials,
-                &[
-                    ("grant_type", "refresh_token"),
-                    ("refresh_token", refresh_token),
-                ],
-            )
-            .await?;
-            self.refresh_after = renewal_time(&renewed);
-            renewed.refresh_token = renewed
-                .refresh_token
-                .or_else(|| self.token.refresh_token.take());
-            self.token = renewed;
+    pub(crate) async fn restore(client: &Client, grant: StoredGrant) -> Result<Self, TokenError> {
+        let token = grant.refresh(client).await?;
+        Ok(Self::new(grant, token, false))
+    }
+
+    pub(crate) fn current_token(&self) -> &str {
+        &self.access_token
+    }
+
+    pub(crate) fn invalidate_access_token(&mut self) {
+        self.refresh_after = RenewalDeadline::new(0);
+    }
+
+    pub(crate) async fn persist(&mut self) -> Result<(), &'static str> {
+        if self.grant_changed {
+            credential_store::save(&self.grant).await?;
+            self.grant_changed = false;
         }
-        Ok(&self.token.access_token)
+        Ok(())
+    }
+
+    pub(crate) async fn access_token(&mut self, client: &Client) -> Result<&str, TokenError> {
+        if self.refresh_after.is_due(Instant::now(), SystemTime::now()) {
+            let token = self.grant.refresh(client).await?;
+            self.refresh_after = RenewalDeadline::new(token.expires_in);
+            self.access_token = token.access_token;
+            self.grant_changed |= self.grant.replace_refresh_token(token.refresh_token);
+        }
+        self.persist()
+            .await
+            .map_err(|message| TokenError::Retry(message.into()))?;
+        Ok(self.current_token())
     }
 }
 
-fn renewal_time(token: &TokenResponse) -> Instant {
-    Instant::now() + Duration::from_secs(token.expires_in.saturating_sub(60))
+struct RenewalDeadline {
+    monotonic: Instant,
+    wall_clock: SystemTime,
+}
+
+impl RenewalDeadline {
+    fn new(expires_in: u64) -> Self {
+        let delay = Duration::from_secs(expires_in.saturating_sub(60));
+        let monotonic = Instant::now();
+        let wall_clock = SystemTime::now();
+        Self {
+            monotonic: monotonic.checked_add(delay).unwrap_or(monotonic),
+            wall_clock: wall_clock.checked_add(delay).unwrap_or(wall_clock),
+        }
+    }
+
+    fn is_due(&self, monotonic: Instant, wall_clock: SystemTime) -> bool {
+        // Monotonic clocks can pause during suspend. The wall clock can be adjusted backward.
+        monotonic >= self.monotonic || wall_clock >= self.wall_clock
+    }
 }
 
 fn random_token() -> String {
@@ -191,7 +268,7 @@ pub(crate) async fn authorize(
     let code = code
         .map_err(|_| "Google 認証がタイムアウトしました。再接続してください。")?
         .ok_or("Google 認証の受信を終了しました。")??;
-    let token = fetch_token(
+    let mut token = fetch_token(
         client,
         &credentials,
         &[
@@ -201,19 +278,32 @@ pub(crate) async fn authorize(
             ("code_verifier", verifier.as_str()),
         ],
     )
-    .await?;
-    Ok(Session {
-        refresh_after: renewal_time(&token),
+    .await
+    .map_err(|error| match error {
+        TokenError::Reauthorize => {
+            "Google の認証を完了できませんでした。OAuth 設定を確認して再接続してください。".into()
+        }
+        TokenError::Retry(message) => message,
+    })?;
+    let refresh_token = token
+        .refresh_token
+        .take()
+        .filter(|token| !token.is_empty())
+        .ok_or(
+            "Google から更新トークンを取得できませんでした。アクセスを許可して再接続してください。",
+        )?;
+    let grant = StoredGrant {
         credentials,
-        token,
-    })
+        refresh_token,
+    };
+    Ok(Session::new(grant, token, true))
 }
 
 async fn fetch_token(
     client: &Client,
     credentials: &Credentials,
     parameters: &[(&str, &str)],
-) -> Result<TokenResponse, String> {
+) -> Result<TokenResponse, TokenError> {
     let form = [
         ("client_id", credentials.client_id.as_str()),
         ("client_secret", credentials.client_secret.as_str()),
@@ -223,22 +313,127 @@ async fn fetch_token(
         .form(&[&form[..], parameters].concat())
         .send()
         .await
-        .map_err(|_| "Google の認証サーバーに接続できませんでした。")?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "Google のトークン取得が失敗しました（HTTP {}）。OAuth 設定を確認して再接続してください。",
-            response.status().as_u16()
-        ));
+        .map_err(|_| TokenError::Retry("Google の認証サーバーに接続できませんでした。".into()))?;
+    decode_token(response).await
+}
+
+async fn decode_token(response: reqwest::Response) -> Result<TokenResponse, TokenError> {
+    let status = response.status();
+    if !status.is_success() {
+        if matches!(status, StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED)
+            && response.json::<OAuthError>().await.is_ok_and(|body| {
+                matches!(
+                    body.error.as_str(),
+                    "invalid_grant" | "invalid_client" | "deleted_client" | "unauthorized_client"
+                )
+            })
+        {
+            return Err(TokenError::Reauthorize);
+        }
+        return Err(TokenError::Retry(format!(
+            "Google のトークン取得が失敗しました（HTTP {}）。時間をおいて再試行してください。",
+            status.as_u16()
+        )));
     }
     response
         .json()
         .await
-        .map_err(|_| "Google の認証応答を読み取れませんでした。".into())
+        .map_err(|_| TokenError::Retry("Google の認証応答を読み取れませんでした。".into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn token_response(status: StatusCode, body: &str) -> reqwest::Response {
+        axum::http::Response::builder()
+            .status(status)
+            .body(body.to_owned())
+            .unwrap()
+            .into()
+    }
+
+    #[test]
+    fn token_refresh_is_due_after_suspend_or_a_backward_clock_adjustment() {
+        let monotonic = Instant::now();
+        let wall_clock = SystemTime::now();
+        let delay = Duration::from_secs(3540);
+        let deadline = RenewalDeadline {
+            monotonic: monotonic + delay,
+            wall_clock: wall_clock + delay,
+        };
+        assert!(!deadline.is_due(monotonic, wall_clock));
+        assert!(deadline.is_due(monotonic, wall_clock + delay));
+        assert!(deadline.is_due(monotonic + delay, wall_clock));
+    }
+
+    #[test]
+    fn only_definitive_token_errors_require_reauthorization() {
+        tauri::async_runtime::block_on(async {
+            for code in [
+                "invalid_grant",
+                "invalid_client",
+                "deleted_client",
+                "unauthorized_client",
+            ] {
+                let body =
+                    format!(r#"{{"error":"{code}","error_description":"untrusted details"}}"#);
+                let result = decode_token(token_response(StatusCode::BAD_REQUEST, &body)).await;
+                assert!(matches!(result, Err(TokenError::Reauthorize)));
+            }
+
+            for (status, body) in [
+                (
+                    StatusCode::BAD_REQUEST,
+                    r#"{"error":"temporarily_unavailable"}"#,
+                ),
+                (StatusCode::BAD_GATEWAY, r#"{"error":"invalid_grant"}"#),
+                (StatusCode::TOO_MANY_REQUESTS, ""),
+                (StatusCode::UNAUTHORIZED, "invalid response"),
+                (StatusCode::OK, "invalid response"),
+            ] {
+                let result = decode_token(token_response(status, body)).await;
+                assert!(matches!(result, Err(TokenError::Retry(_))));
+            }
+        });
+    }
+
+    #[test]
+    fn restored_session_keeps_the_grant_unless_google_rotates_the_refresh_token() {
+        tauri::async_runtime::block_on(async {
+            for (body, expected, changed) in [
+                (
+                    r#"{"access_token":"fresh","expires_in":3600}"#,
+                    "original",
+                    false,
+                ),
+                (
+                    r#"{"access_token":"fresh","expires_in":3600,"refresh_token":"rotated"}"#,
+                    "rotated",
+                    true,
+                ),
+            ] {
+                // Only the OAuth client and refresh token are stored between runs.
+                let grant = serde_json::from_str(
+                    r#"{"credentials":{"client_id":"client","client_secret":"secret"},"refresh_token":"original"}"#,
+                )
+                .unwrap();
+                let token = decode_token(token_response(StatusCode::OK, body))
+                    .await
+                    .unwrap();
+                let session = Session::new(grant, token, false);
+                assert_eq!(session.current_token(), "fresh");
+                assert_eq!(session.grant.refresh_token, expected);
+                assert_eq!(session.grant_changed, changed);
+                assert!(
+                    serde_json::to_value(&session.grant)
+                        .unwrap()
+                        .get("access_token")
+                        .is_none()
+                );
+            }
+        });
+    }
 
     #[test]
     fn callback_accepts_only_the_matching_state_and_routes_denial() {
