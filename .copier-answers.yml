@@ -1,4 +1,4 @@
-_commit: f302345
+_commit: 645a2cf
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
@@ -11,14 +11,22 @@ project_name: youtube-playlist-metadata-editor
 project_version: 0.1.0
 repo_template_policy_ruleset_source: false
 rust_version: stable
-tauri_distribution_licenses: []
+tauri_distribution_licenses:
+- THIRD-PARTY-LICENSES.txt
 tauri_distribution_smoke: true
 tauri_distribution_smoke_script: ''
 tauri_identifier: io.github.mizucopo.youtube-playlist-metadata-editor
+tauri_native_pr_distribution: true
+tauri_native_pr_targets:
+- x86_64-unknown-linux-gnu
+- x86_64-pc-windows-msvc
+- aarch64-pc-windows-msvc
+- aarch64-apple-darwin
 tauri_package_name: youtube-playlist-metadata-editor
 tauri_product_name: YouTube Playlist Metadata Editor
 tauri_release_commit: main
 tauri_release_targets:
+- x86_64-unknown-linux-gnu
 - x86_64-pc-windows-msvc
 - aarch64-pc-windows-msvc
 - aarch64-apple-darwin
@@ -30,11 +38,12 @@ use_docker: false
 use_gh_actions_bandit: false
 use_gh_actions_cargo_audit: false
 use_gh_actions_codeql: false
-use_gh_actions_native_pr: false
+use_gh_actions_native_pr: true
 use_gh_actions_release: false
 use_gh_actions_tauri_build: true
 use_gh_actions_tauri_homebrew_notify: true
 use_mit_license: false
+use_native_pr_hook: false
 use_python: false
 use_repo_template_policy: true
 use_rust: false
