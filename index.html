@@ -22,31 +22,35 @@
       </header>
 
       <section class="settings panel" aria-label="プレイリストの設定">
-        <form id="playlist-form" class="settings-column">
-          <label for="playlist-url">プレイリスト URL</label>
-          <div class="field-row">
-            <input
-              id="playlist-url"
-              type="url"
-              placeholder="https://www.youtube.com/playlist?list=…"
-              required
-            />
-            <button id="load-button">読み込む</button>
-          </div>
-          <p class="hint" id="load-hint">Google に接続してプレイリストを読み込んでください。</p>
-        </form>
+        <fieldset id="playlist-picker" class="settings-column" disabled>
+          <label for="playlist-search">プレイリスト</label>
+          <input
+            id="playlist-search"
+            type="search"
+            placeholder="プレイリスト名で絞り込む"
+            autocomplete="off"
+            aria-describedby="playlist-picker-status"
+          />
+          <p id="playlist-picker-status" class="hint" role="status"></p>
+          <button id="playlist-retry" class="text-button" type="button" hidden>取得を再試行</button>
+          <ul
+            id="playlist-options"
+            class="playlist-options"
+            aria-label="所有プレイリスト"
+            hidden
+          ></ul>
+          <p id="playlist-selection" class="hint playlist-selection" role="status" hidden></p>
+        </fieldset>
 
-        <div class="settings-column">
-          <fieldset>
-            <legend>概要欄テンプレート</legend>
-            <div id="template-rows" class="template-rows"></div>
-          </fieldset>
+        <fieldset id="template-settings" class="settings-column" disabled>
+          <legend>概要欄テンプレート</legend>
+          <div id="template-rows" class="template-rows"></div>
           <div class="template-actions">
             <button id="add-template-row" class="text-button" type="button">＋ 行を追加</button>
             <button id="generate-button" class="secondary" type="button">全件の下書きを作成</button>
           </div>
           <p class="hint">選んだ行を更新します。元にない共通行は概要欄の末尾に追加します。</p>
-        </div>
+        </fieldset>
       </section>
 
       <div class="final-setting panel" id="final-setting" hidden>

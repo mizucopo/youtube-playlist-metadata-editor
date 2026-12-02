@@ -19,6 +19,11 @@ type GoogleConnection =
   | Reauthorization
   | { status: "retry"; message?: string | null };
 type Playlist = { id: string; items: PlaylistItem[] };
+type PlaylistChoice = { id: string; title: string };
+type PlaylistChoices =
+  | { status: "idle" | "loading" }
+  | { status: "ready"; items: PlaylistChoice[] }
+  | { status: "error"; message: string };
 type ApplyResult = { kind: "saved" | "conflict"; metadata: Metadata };
 type Outcome = "saved" | "failed" | "conflict";
 type Draft = {
@@ -54,9 +59,9 @@ const liveLabel = { video: "動画", upcoming: "配信予定", live: "配信中"
 const drafts = new Map<string, Draft>();
 const occurrences = new Map<string, number[]>();
 const rowRefreshers: (() => void)[] = [];
-const templateControls: (HTMLInputElement | HTMLButtonElement)[] = [];
 let channel: Channel | null = null;
 let restoreStatus: "restoring" | "retry" | null = null;
+let playlistChoices: PlaylistChoices = { status: "idle" };
 let playlist: Playlist | null = null;
 let finalVideoId: string | null = null;
 let templateRevision = 0;
@@ -96,9 +101,14 @@ function fieldLabel(text: string, input?: HTMLInputElement | HTMLTextAreaElement
 const accountButton = query<HTMLButtonElement>("#account-button");
 const accountName = query("#account-name");
 const accountRetry = query<HTMLButtonElement>("#account-retry");
-const playlistUrl = query<HTMLInputElement>("#playlist-url");
-const loadButton = query<HTMLButtonElement>("#load-button");
+const playlistPicker = query<HTMLFieldSetElement>("#playlist-picker");
+const playlistSearch = query<HTMLInputElement>("#playlist-search");
+const playlistOptions = query("#playlist-options");
+const playlistPickerStatus = query("#playlist-picker-status");
+const playlistRetry = query<HTMLButtonElement>("#playlist-retry");
+const playlistSelection = query("#playlist-selection");
 const finalSelect = query<HTMLSelectElement>("#final-video");
+const templateSettings = query<HTMLFieldSetElement>("#template-settings");
 const templateRows = query("#template-rows");
 const addTemplate = query<HTMLButtonElement>("#add-template-row");
 const generateButton = query<HTMLButtonElement>("#generate-button");
@@ -191,17 +201,10 @@ function refreshControls(): void {
   accountRetry.disabled = busy;
   accountName.hidden = !channel;
   accountName.textContent = channel ? `ログイン中: ${channel.title}` : "";
-  playlistUrl.disabled = busy;
-  loadButton.disabled = busy || !channel;
-  const loadHint = query("#load-hint");
-  loadHint.textContent = channel
-    ? "動画・ライブをプレイリスト順に表示します。"
-    : "Google に接続してプレイリストを読み込んでください。";
-  if (restoreStatus) loadHint.textContent = "Google の接続を復元すると読み込めます。";
+  playlistPicker.disabled = busy || !channel;
   finalSelect.disabled = busy;
-  addTemplate.disabled = busy;
-  generateButton.disabled = busy || !drafts.size;
-  for (const control of templateControls) control.disabled = busy;
+  templateSettings.disabled = busy || !channel || !playlist;
+  generateButton.disabled = !drafts.size;
   const pending = [...drafts.values()].filter(isChanged).length;
   const targets = eligible();
   const failed = targets.filter((draft) => draft.error).length;
@@ -583,7 +586,6 @@ function templatesChanged(): void {
 
 function renderTemplate(): void {
   templateRows.replaceChildren();
-  templateControls.length = 0;
   for (const [index, entry] of template.entries()) {
     const row = node("div", "template-row");
     const check = node("input");
@@ -610,7 +612,6 @@ function renderTemplate(): void {
     });
     remove.setAttribute("aria-label", `テンプレートの ${index + 1} 行目を削除`);
     row.append(check, field, remove);
-    templateControls.push(check, field, remove);
     templateRows.append(row);
   }
 }
@@ -770,13 +771,15 @@ function setPlaylist(result: Playlist | null): void {
   }
   query("#final-hint").textContent = finalHint();
   renderPlaylist();
+  renderPlaylistChoices();
 }
 
 function resetGoogleConnection(message = "", cleanupPending = false): void {
   channel = null;
   restoreStatus = cleanupPending ? "retry" : null;
+  playlistChoices = { status: "idle" };
+  playlistSearch.value = "";
   setPlaylist(null);
-  playlistUrl.value = "";
   try {
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith(finalVideoStoragePrefix)) localStorage.removeItem(key);
@@ -813,17 +816,88 @@ function wasGoogleConnectionSaved(): boolean {
   }
 }
 
-async function load(): Promise<void> {
-  if (busy || !channel) return;
+function renderPlaylistChoices(): void {
+  const items = playlistChoices.status === "ready" ? playlistChoices.items : [];
+  const search = playlistSearch.value.trim().toLowerCase();
+  const matches = items.filter(({ title }) => title.toLowerCase().includes(search));
+  const selected = items.find(({ id }) => id === playlist?.id);
+  const titleCounts = new Map<string, number>();
+  for (const { title } of items) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+  const isDuplicate = (title: string): boolean => (titleCounts.get(title) ?? 0) > 1;
+
+  playlistSearch.disabled = items.length === 0;
+  playlistOptions.hidden = matches.length === 0;
+  playlistOptions.replaceChildren();
+  for (const choice of matches) {
+    const option = button(choice.title, "secondary", () => void selectPlaylist(choice.id));
+    if (isDuplicate(choice.title)) option.append(node("small", "", choice.id));
+    if (choice.id === selected?.id) option.setAttribute("aria-current", "true");
+    const row = node("li");
+    row.append(option);
+    playlistOptions.append(row);
+  }
+  playlistSelection.hidden = !selected;
+  playlistSelection.textContent = selected
+    ? `選択中 ${selected.title}${isDuplicate(selected.title) ? ` (${selected.id})` : ""}`
+    : "";
+  playlistRetry.hidden = playlistChoices.status !== "error";
+  playlistPickerStatus.classList.toggle("error", playlistChoices.status === "error");
+  switch (playlistChoices.status) {
+    case "idle":
+      playlistPickerStatus.textContent =
+        "Google に接続すると、所有するプレイリストが表示されます。";
+      break;
+    case "loading":
+      playlistPickerStatus.textContent = "所有プレイリストを取得しています…";
+      break;
+    case "error":
+      playlistPickerStatus.textContent = `所有プレイリストを取得できませんでした。${playlistChoices.message}`;
+      break;
+    case "ready":
+      if (items.length === 0)
+        playlistPickerStatus.textContent = "所有するプレイリストはありません。";
+      else if (matches.length === 0)
+        playlistPickerStatus.textContent = "名前に一致するプレイリストはありません。";
+      else playlistPickerStatus.textContent = "候補からプレイリストを選んでください。";
+      break;
+  }
+}
+
+async function loadOwnedPlaylists(): Promise<void> {
+  const account = channel;
+  if (!account || playlistChoices.status === "loading") return;
+  playlistChoices = { status: "loading" };
+  renderPlaylistChoices();
+  try {
+    const items = await invoke<PlaylistChoice[]>("list_owned_playlists");
+    if (channel !== account) return;
+    playlistChoices = { status: "ready", items };
+  } catch (error) {
+    if (channel !== account) return;
+    if (isReauthorizationError(error)) {
+      showReauthorization(error);
+      return;
+    }
+    playlistChoices = { status: "error", message: errorMessage(error) };
+  }
+  renderPlaylistChoices();
+}
+
+async function selectPlaylist(id: string): Promise<void> {
+  if (busy || !channel || id === playlist?.id) return;
   if (
     [...drafts.values()].some(isChanged) &&
-    !(await confirmAction("プレイリストを読み込む", "未適用の下書きは消去されます。", "読み込む"))
+    !(await confirmAction(
+      "プレイリストを切り替える",
+      "切り替えると未適用の下書きは消去されます。",
+      "切り替える",
+    ))
   )
     return;
   markBusy(true);
   displayNotice("プレイリストを読み込んでいます…");
   try {
-    const result = await invoke<Playlist>("load_playlist", { url: playlistUrl.value.trim() });
+    const result = await invoke<Playlist>("load_playlist", { playlistId: id });
     displayNotice("");
     setPlaylist(result);
   } catch (error) {
@@ -849,6 +923,7 @@ async function restoreGoogle(): Promise<void> {
     case "connected":
       channel = result.channel;
       rememberGoogleConnection();
+      void loadOwnedPlaylists();
       break;
     case "reauthorize":
       showReauthorization(result);
@@ -930,6 +1005,7 @@ async function connect(): Promise<void> {
     credentialsForm.reset();
     credentialsDialog.close();
     displayNotice(`${channel.title} に接続しました。`);
+    void loadOwnedPlaylists();
   } catch (error) {
     credentialsError.textContent = errorMessage(error);
     credentialsError.hidden = false;
@@ -954,10 +1030,8 @@ credentialsForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void connect();
 });
-query("#playlist-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  void load();
-});
+playlistSearch.addEventListener("input", renderPlaylistChoices);
+playlistRetry.addEventListener("click", () => void loadOwnedPlaylists());
 addTemplate.addEventListener("click", () => {
   template.push({ text: "", selected: true });
   renderTemplate();
@@ -980,4 +1054,5 @@ generateButton.addEventListener("click", generate);
 applyAll.addEventListener("click", () => void saveBatch(false));
 retry.addEventListener("click", () => void saveBatch(true));
 renderTemplate();
+renderPlaylistChoices();
 void restoreGoogle();

@@ -151,7 +151,6 @@ legend {
 
 .intro,
 .account,
-.field-row,
 .template-actions,
 .final-setting,
 .list-header,
@@ -216,7 +215,6 @@ legend {
 }
 
 .account button,
-.field-row button,
 .template-actions button,
 .list-actions button {
   flex-shrink: 0;
@@ -224,6 +222,37 @@ legend {
 
 .settings-column > .hint {
   margin-top: 0.4rem;
+}
+
+.playlist-options {
+  display: grid;
+  gap: 0.25rem;
+  max-height: 10rem;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0.45rem 0 0;
+  padding: 0.25rem;
+}
+
+.playlist-options button {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.playlist-options button[aria-current="true"] {
+  border-color: var(--blue);
+  background: var(--pale-blue);
+}
+
+.playlist-options small {
+  display: block;
+  color: var(--muted);
+}
+
+.playlist-selection {
+  overflow-wrap: anywhere;
 }
 
 .template-rows {

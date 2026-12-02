@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use reqwest::{Client, RequestBuilder, StatusCode, Url, header::IF_MATCH};
+use reqwest::{Client, RequestBuilder, StatusCode, header::IF_MATCH};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 const API_BASE: &str = "https://www.googleapis.com/youtube/v3";
@@ -26,6 +26,12 @@ pub(crate) struct Channel {
 pub(crate) struct Playlist {
     id: String,
     items: Vec<PlaylistItem>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct PlaylistChoice {
+    id: String,
+    title: String,
 }
 
 #[derive(Serialize)]
@@ -95,13 +101,13 @@ struct ResourceList<T> {
 }
 
 #[derive(Deserialize)]
-struct ChannelResource {
+struct NamedResource {
     id: String,
-    snippet: ChannelSnippet,
+    snippet: TitleSnippet,
 }
 
 #[derive(Deserialize)]
-struct ChannelSnippet {
+struct TitleSnippet {
     title: String,
 }
 
@@ -301,7 +307,16 @@ impl<'a> YouTube<'a> {
     }
 
     async fn read_playlist(&self, channel_id: &str, id: String) -> Result<Playlist, ApiError> {
-        let entries = self.playlist_entries(&id).await?;
+        let mut entries: Vec<PlaylistResource> = self
+            .playlist_pages(
+                "playlistItems",
+                &[
+                    ("part", "snippet,contentDetails,status"),
+                    ("playlistId", &id),
+                ],
+            )
+            .await?;
+        entries.sort_by_key(|entry| entry.snippet.position.unwrap_or(u64::MAX));
         let mut seen = HashSet::new();
         let video_ids: Vec<_> = entries
             .iter()
@@ -323,21 +338,38 @@ impl<'a> YouTube<'a> {
         })
     }
 
-    async fn playlist_entries(&self, id: &str) -> Result<Vec<PlaylistResource>, ApiError> {
+    async fn owned_playlists(&self) -> Result<Vec<PlaylistChoice>, ApiError> {
+        let resources: Vec<NamedResource> = self
+            .playlist_pages("playlists", &[("part", "snippet"), ("mine", "true")])
+            .await?;
+        let mut seen_ids = HashSet::new();
+        Ok(resources
+            .into_iter()
+            .filter(|resource| seen_ids.insert(resource.id.clone()))
+            .map(|resource| PlaylistChoice {
+                id: resource.id,
+                title: resource.snippet.title,
+            })
+            .collect())
+    }
+
+    async fn playlist_pages<T: DeserializeOwned>(
+        &self,
+        endpoint: &str,
+        query: &[(&str, &str)],
+    ) -> Result<Vec<T>, ApiError> {
         let mut entries = Vec::new();
         let mut seen_page_tokens = HashSet::new();
         let mut page_token = None;
         loop {
-            let mut request = self.get("playlistItems").query(&[
-                ("part", "snippet,contentDetails,status"),
-                ("playlistId", id),
-                ("maxResults", &PAGE_SIZE.to_string()),
-            ]);
+            let mut request = self
+                .get(endpoint)
+                .query(query)
+                .query(&[("maxResults", PAGE_SIZE)]);
             if let Some(token) = page_token {
                 request = request.query(&[("pageToken", token)]);
             }
-            let response: ResourceList<PlaylistResource> =
-                json_response(request.send().await?).await?;
+            let response: ResourceList<T> = json_response(request.send().await?).await?;
             entries.extend(response.items);
             let Some(token) = response.next_page_token else {
                 break;
@@ -349,7 +381,6 @@ impl<'a> YouTube<'a> {
             }
             page_token = Some(token);
         }
-        entries.sort_by_key(|entry| entry.snippet.position.unwrap_or(u64::MAX));
         Ok(entries)
     }
 
@@ -505,34 +536,6 @@ fn valid_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-fn playlist_id(url: &str) -> Result<String, ApiError> {
-    let invalid =
-        || ApiError::new("list パラメータを含む YouTube プレイリスト URL を入力してください。");
-    let url = Url::parse(url.trim()).map_err(|_| invalid())?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !matches!(
-            url.host_str(),
-            Some(
-                "youtube.com"
-                    | "www.youtube.com"
-                    | "m.youtube.com"
-                    | "music.youtube.com"
-                    | "youtu.be"
-            )
-        )
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-    {
-        return Err(invalid());
-    }
-    let mut ids = url.query_pairs().filter(|(key, _)| key == "list");
-    match (ids.next(), ids.next()) {
-        (Some((_, value)), None) if valid_id(&value) => Ok(value.into_owned()),
-        _ => Err(invalid()),
-    }
-}
-
 #[derive(Deserialize)]
 struct ErrorResponse {
     error: ErrorDetails,
@@ -608,7 +611,7 @@ async fn json_response<T: DeserializeOwned>(response: reqwest::Response) -> Resu
 
 pub(crate) async fn channel(client: &Client, access_token: &str) -> Result<Channel, ApiError> {
     let api = YouTube::new(client, access_token);
-    let response: ResourceList<ChannelResource> = json_response(
+    let response: ResourceList<NamedResource> = json_response(
         api.get("channels")
             .query(&[("part", "snippet"), ("mine", "true"), ("maxResults", "2")])
             .send()
@@ -630,14 +633,24 @@ pub(crate) async fn channel(client: &Client, access_token: &str) -> Result<Chann
     })
 }
 
+pub(crate) async fn owned_playlists(
+    client: &Client,
+    access_token: &str,
+) -> Result<Vec<PlaylistChoice>, ApiError> {
+    YouTube::new(client, access_token).owned_playlists().await
+}
+
 pub(crate) async fn playlist(
     client: &Client,
     access_token: &str,
     channel_id: &str,
-    url: &str,
+    id: String,
 ) -> Result<Playlist, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::new("無効なプレイリスト ID です。"));
+    }
     YouTube::new(client, access_token)
-        .read_playlist(channel_id, playlist_id(url)?)
+        .read_playlist(channel_id, id)
         .await
 }
 
@@ -660,6 +673,7 @@ pub(crate) async fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reqwest::Url;
     use serde_json::{Value, json};
     use std::{
         io::{BufRead, BufReader, Read, Write},
@@ -801,25 +815,49 @@ mod tests {
     }
 
     #[test]
-    fn playlist_url_accepts_youtube_links_with_a_single_valid_id() {
-        assert_eq!(
-            playlist_id(" https://www.youtube.com/watch?v=video-1&list=PL_123-abc ").unwrap(),
-            "PL_123-abc"
+    fn owned_playlists_follow_all_pages_and_keep_same_title_ids() {
+        let named = |id: &str| json!({"id": id, "snippet": {"title": "同じ名前"}});
+        let requests = with_mock_api(
+            vec![
+                (
+                    200,
+                    json!({"items": [named("PL_a")], "nextPageToken": "page+/="}),
+                ),
+                (200, json!({"items": [named("PL_a"), named("PL_b")]})),
+            ],
+            |api| {
+                let playlists = tauri::async_runtime::block_on(api.owned_playlists()).unwrap();
+                assert_eq!(playlists.len(), 2);
+                assert_eq!(playlists[0].id, "PL_a");
+                assert_eq!(playlists[1].id, "PL_b");
+                assert!(playlists.iter().all(|choice| choice.title == "同じ名前"));
+            },
         );
-        assert_eq!(
-            playlist_id("https://youtu.be/example?list=PL_123-abc").unwrap(),
-            "PL_123-abc"
-        );
-        for url in [
-            "https://www.youtube.com.evil.test/playlist?list=PL_123",
-            "https://notyoutube.com/playlist?list=PL_123",
-            "https://www.youtube.com/playlist?list=PL_1&list=PL_2",
-            "https://www.youtube.com/playlist?list=PL_1%2CPL_2",
-            "https://www.youtube.com/watch?v=video-1",
-            "file://www.youtube.com/playlist?list=PL_123",
-        ] {
-            assert!(playlist_id(url).is_err(), "{url}");
+        for request in &requests {
+            assert_eq!(request.method, "GET");
+            assert_eq!(request.url.path(), "/playlists");
+            assert_eq!(query(request, "mine"), "true");
+            assert_eq!(query(request, "part"), "snippet");
+            assert_eq!(query(request, "maxResults"), "50");
+            assert_eq!(request.headers["authorization"], "Bearer test-token");
         }
+        assert!(
+            !requests[0]
+                .url
+                .query_pairs()
+                .any(|(key, _)| key == "pageToken")
+        );
+        assert_eq!(query(&requests[1], "pageToken"), "page+/=");
+    }
+
+    #[test]
+    fn owned_playlists_reject_repeated_page_tokens() {
+        with_mock_api(
+            vec![(200, json!({"nextPageToken": "repeated"})); 2],
+            |api| {
+                assert!(tauri::async_runtime::block_on(api.owned_playlists()).is_err());
+            },
+        );
     }
 
     #[test]
