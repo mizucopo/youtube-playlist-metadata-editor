@@ -1,9 +1,35 @@
-use keyring::{Entry, Error};
+use std::{
+    fs::{self, File, TryLockError},
+    path::PathBuf,
+};
 
 use crate::oauth::StoredGrant;
+use keyring::{Entry, Error};
 
-const STORAGE_ERROR: &str =
+pub(crate) const STORAGE_ERROR: &str =
     "OS の資格情報ストアにアクセスできません。ロックを解除してから再試行してください。";
+
+pub(crate) async fn lock(directory: PathBuf) -> Result<File, &'static str> {
+    tokio::task::spawn_blocking(move || {
+        fs::create_dir_all(&directory).map_err(|_| STORAGE_ERROR)?;
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.join("google-oauth.lock"))
+            .map_err(|_| STORAGE_ERROR)?;
+        file.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => {
+                "別に起動したアプリが Google の接続を管理しています。そのアプリを終了して再試行してください。"
+            }
+            TryLockError::Error(_) => STORAGE_ERROR,
+        })?;
+        Ok(file)
+    })
+    .await
+    .map_err(|_| STORAGE_ERROR)?
+}
 
 async fn with_entry<T: Send + 'static>(
     operation: impl FnOnce(Entry) -> Result<T, Error> + Send + 'static,
@@ -61,5 +87,20 @@ mod tests {
         assert!(optional::<Vec<u8>>(Err(Error::NoEntry)).unwrap().is_none());
         assert!(optional::<Vec<u8>>(Err(Error::NoStorageAccess("locked".into()))).is_err());
         assert!(optional::<Vec<u8>>(Err(Error::BadEncoding(vec![0xff]))).is_err());
+    }
+
+    #[test]
+    fn credential_lock_prevents_a_second_owner_and_is_released_on_drop() {
+        tauri::async_runtime::block_on(async {
+            let directory = std::env::temp_dir().join(format!(
+                "youtube-playlist-metadata-editor-credential-lock-{}",
+                rand::random::<u64>()
+            ));
+            let first = lock(directory.clone()).await.unwrap();
+            assert!(lock(directory.clone()).await.is_err());
+            drop(first);
+            drop(lock(directory.clone()).await.unwrap());
+            fs::remove_dir_all(directory).unwrap();
+        });
     }
 }

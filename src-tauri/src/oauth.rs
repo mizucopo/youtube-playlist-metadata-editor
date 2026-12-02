@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::{
     Router,
@@ -95,21 +95,10 @@ pub(crate) enum TokenError {
     Retry(String),
 }
 
-impl TokenError {
-    pub(crate) fn message(self) -> String {
-        match self {
-            Self::Reauthorize => {
-                "Google の認証の有効期限が切れたか、アクセス許可が取り消されました。接続を解除して再ログインしてください。".into()
-            }
-            Self::Retry(message) => message,
-        }
-    }
-}
-
 pub(crate) struct Session {
     pub(crate) grant: StoredGrant,
     access_token: String,
-    refresh_after: Instant,
+    refresh_after: RenewalDeadline,
     grant_changed: bool,
 }
 
@@ -119,7 +108,7 @@ impl Session {
         Self {
             grant,
             access_token: token.access_token,
-            refresh_after: renewal_time(token.expires_in),
+            refresh_after: RenewalDeadline::new(token.expires_in),
             grant_changed: first_save || rotated,
         }
     }
@@ -133,6 +122,10 @@ impl Session {
         &self.access_token
     }
 
+    pub(crate) fn invalidate_access_token(&mut self) {
+        self.refresh_after = RenewalDeadline::new(0);
+    }
+
     pub(crate) async fn persist(&mut self) -> Result<(), &'static str> {
         if self.grant_changed {
             credential_store::save(&self.grant).await?;
@@ -142,9 +135,9 @@ impl Session {
     }
 
     pub(crate) async fn access_token(&mut self, client: &Client) -> Result<&str, TokenError> {
-        if Instant::now() >= self.refresh_after {
+        if self.refresh_after.is_due(Instant::now(), SystemTime::now()) {
             let token = self.grant.refresh(client).await?;
-            self.refresh_after = renewal_time(token.expires_in);
+            self.refresh_after = RenewalDeadline::new(token.expires_in);
             self.access_token = token.access_token;
             self.grant_changed |= self.grant.replace_refresh_token(token.refresh_token);
         }
@@ -155,10 +148,26 @@ impl Session {
     }
 }
 
-fn renewal_time(expires_in: u64) -> Instant {
-    let now = Instant::now();
-    now.checked_add(Duration::from_secs(expires_in.saturating_sub(60)))
-        .unwrap_or(now)
+struct RenewalDeadline {
+    monotonic: Instant,
+    wall_clock: SystemTime,
+}
+
+impl RenewalDeadline {
+    fn new(expires_in: u64) -> Self {
+        let delay = Duration::from_secs(expires_in.saturating_sub(60));
+        let monotonic = Instant::now();
+        let wall_clock = SystemTime::now();
+        Self {
+            monotonic: monotonic.checked_add(delay).unwrap_or(monotonic),
+            wall_clock: wall_clock.checked_add(delay).unwrap_or(wall_clock),
+        }
+    }
+
+    fn is_due(&self, monotonic: Instant, wall_clock: SystemTime) -> bool {
+        // Monotonic clocks can pause during suspend. The wall clock can be adjusted backward.
+        monotonic >= self.monotonic || wall_clock >= self.wall_clock
+    }
 }
 
 fn random_token() -> String {
@@ -342,6 +351,20 @@ mod tests {
             .body(body.to_owned())
             .unwrap()
             .into()
+    }
+
+    #[test]
+    fn token_refresh_is_due_after_suspend_or_a_backward_clock_adjustment() {
+        let monotonic = Instant::now();
+        let wall_clock = SystemTime::now();
+        let delay = Duration::from_secs(3540);
+        let deadline = RenewalDeadline {
+            monotonic: monotonic + delay,
+            wall_clock: wall_clock + delay,
+        };
+        assert!(!deadline.is_due(monotonic, wall_clock));
+        assert!(deadline.is_due(monotonic, wall_clock + delay));
+        assert!(deadline.is_due(monotonic + delay, wall_clock));
     }
 
     #[test]

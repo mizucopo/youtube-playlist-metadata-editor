@@ -13,7 +13,9 @@ import {
 
 type Channel = { id: string; title: string };
 type GoogleConnection =
-  { status: "connected"; channel: Channel } | { status: "disconnected" | "reauthorize" | "retry" };
+  | { status: "connected"; channel: Channel }
+  | { status: "disconnected" | "reauthorize" }
+  | { status: "retry"; message?: string | null };
 type Playlist = { id: string; items: PlaylistItem[] };
 type ApplyResult = { kind: "saved" | "conflict"; metadata: Metadata };
 type Outcome = "saved" | "failed" | "conflict";
@@ -37,6 +39,8 @@ const template: TemplateRow[] = [
   { text: "次の動画：{{次の動画}}", selected: true },
 ];
 const finalVideoStoragePrefix = "final-video:";
+const reauthorizationNotice =
+  "Google の接続が失効したため、未適用の下書きと最終回の設定を消去しました。「Google に接続」から再ログインしてください。";
 const privacyLabel = {
   public: "公開済み",
   unlisted: "限定公開",
@@ -116,6 +120,15 @@ function displayNotice(message: string, error = false): void {
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return typeof error === "string" ? error : "操作を完了できませんでした。";
+}
+
+function isReauthorizationError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    error.status === "reauthorize"
+  );
 }
 
 async function confirmAction(title: string, message: string, label: string): Promise<boolean> {
@@ -675,6 +688,10 @@ async function save(targets: Draft[], batch: boolean): Promise<void> {
         }
         draft.error = null;
       } catch (error) {
+        if (isReauthorizationError(error)) {
+          resetGoogleConnection(reauthorizationNotice);
+          return;
+        }
         draft.error = errorMessage(error);
         draft.saved = false;
         tally.failed++;
@@ -743,6 +760,22 @@ function setPlaylist(result: Playlist | null): void {
   renderPlaylist();
 }
 
+function resetGoogleConnection(message = ""): void {
+  channel = null;
+  restoreStatus = null;
+  setPlaylist(null);
+  playlistUrl.value = "";
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(finalVideoStoragePrefix)) localStorage.removeItem(key);
+    }
+  } catch {
+    displayNotice(`${message} 最終回の設定を消去できませんでした。`.trimStart(), true);
+    return;
+  }
+  displayNotice(message, Boolean(message));
+}
+
 async function load(): Promise<void> {
   if (busy || !channel) return;
   if (
@@ -757,7 +790,11 @@ async function load(): Promise<void> {
     displayNotice("");
     setPlaylist(result);
   } catch (error) {
-    displayNotice(errorMessage(error), true);
+    if (isReauthorizationError(error)) {
+      resetGoogleConnection(reauthorizationNotice);
+    } else {
+      displayNotice(errorMessage(error), true);
+    }
   } finally {
     markBusy(false);
   }
@@ -776,15 +813,13 @@ async function restoreGoogle(): Promise<void> {
       channel = result.channel;
       break;
     case "reauthorize":
-      displayNotice(
-        "Google の接続が失効しました。「Google に接続」から再ログインしてください。",
-        true,
-      );
+      resetGoogleConnection(reauthorizationNotice);
       break;
     case "retry":
       restoreStatus = "retry";
       displayNotice(
-        "Google の接続を復元できませんでした。通信状況や OS の認証情報の保管設定を確認して再試行してください。",
+        result.message ??
+          "Google の接続を復元できませんでした。通信状況や OS の認証情報の保管設定を確認して再試行してください。",
         true,
       );
       break;
@@ -813,14 +848,7 @@ async function toggleAccount(): Promise<void> {
   markBusy(true);
   try {
     await invoke("disconnect_google");
-    channel = null;
-    restoreStatus = null;
-    displayNotice("");
-    setPlaylist(null);
-    playlistUrl.value = "";
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(finalVideoStoragePrefix)) localStorage.removeItem(key);
-    }
+    resetGoogleConnection();
   } catch (error) {
     displayNotice(errorMessage(error), true);
   } finally {

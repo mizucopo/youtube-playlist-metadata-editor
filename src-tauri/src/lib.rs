@@ -2,16 +2,16 @@ mod credential_store;
 mod oauth;
 mod youtube;
 
-use std::time::Duration;
+use std::{fs::File, time::Duration};
 
 use oauth::{Credentials, Session, TokenError};
 use reqwest::Client;
 use serde::Serialize;
-use tauri::State;
+use tauri::{Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
-use youtube::{ApplyResult, Channel, Metadata, Playlist};
+use youtube::{ApiError, ApplyResult, Channel, Metadata, Playlist};
 
 struct Connection {
     session: Session,
@@ -20,7 +20,27 @@ struct Connection {
 
 struct AppState {
     client: Client,
-    connection: Mutex<Option<Connection>>,
+    google: Mutex<GoogleState>,
+}
+
+#[derive(Default)]
+struct GoogleState {
+    // One process owns the shared OS credential entry until it exits.
+    credential_lock: Option<File>,
+    connection: Option<Connection>,
+}
+
+impl GoogleState {
+    async fn claim_credentials(&mut self, app: &tauri::AppHandle) -> Result<(), &'static str> {
+        if self.credential_lock.is_none() {
+            let directory = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|_| credential_store::STORAGE_ERROR)?;
+            self.credential_lock = Some(credential_store::lock(directory).await?);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize)]
@@ -29,30 +49,46 @@ enum GoogleConnection {
     Connected { channel: Channel },
     Disconnected,
     Reauthorize,
-    Retry,
+    Retry { message: Option<&'static str> },
 }
 
-async fn reauthorize(connection: &mut Option<Connection>) -> GoogleConnection {
-    if credential_store::clear().await.is_err() {
-        return GoogleConnection::Retry;
-    }
+async fn clear_connection(connection: &mut Option<Connection>) -> Result<(), &'static str> {
+    credential_store::clear().await?;
     *connection = None;
-    GoogleConnection::Reauthorize
+    Ok(())
 }
 
 #[tauri::command]
-async fn restore_google(state: State<'_, AppState>) -> Result<GoogleConnection, String> {
-    let mut connection = state.connection.lock().await;
+async fn restore_google(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<GoogleConnection, String> {
+    let mut google = state.google.lock().await;
+    if let Err(message) = google.claim_credentials(&app).await {
+        return Ok(GoogleConnection::Retry {
+            message: Some(message),
+        });
+    }
+    Ok(restore_connection(&state.client, &mut google.connection).await)
+}
+
+async fn restore_connection(
+    client: &Client,
+    connection: &mut Option<Connection>,
+) -> GoogleConnection {
     if connection.is_none() {
         let grant = match credential_store::load().await {
             Ok(Some(grant)) => grant,
-            Ok(None) => return Ok(GoogleConnection::Disconnected),
-            Err(_) => return Ok(GoogleConnection::Retry),
+            Ok(None) => return GoogleConnection::Disconnected,
+            Err(message) => {
+                return GoogleConnection::Retry {
+                    message: Some(message),
+                };
+            }
         };
-        let session = match Session::restore(&state.client, grant).await {
+        let session = match Session::restore(client, grant).await {
             Ok(session) => session,
-            Err(TokenError::Reauthorize) => return Ok(reauthorize(&mut connection).await),
-            Err(TokenError::Retry(_)) => return Ok(GoogleConnection::Retry),
+            Err(error) => return unrestored(connection, error).await,
         };
         *connection = Some(Connection {
             session,
@@ -64,20 +100,37 @@ async fn restore_google(state: State<'_, AppState>) -> Result<GoogleConnection, 
         .as_mut()
         .expect("the restored session is present");
     if let Some(channel) = &active.channel {
-        return Ok(GoogleConnection::Connected {
+        return GoogleConnection::Connected {
             channel: channel.clone(),
-        });
+        };
     }
-    let token = match active.session.access_token(&state.client).await {
+    let token = match active.session.access_token(client).await {
         Ok(token) => token,
-        Err(TokenError::Reauthorize) => return Ok(reauthorize(&mut connection).await),
-        Err(TokenError::Retry(_)) => return Ok(GoogleConnection::Retry),
+        Err(error) => return unrestored(connection, error).await,
     };
-    let Ok(channel) = youtube::channel(&state.client, token).await else {
-        return Ok(GoogleConnection::Retry);
+    let channel = match youtube::channel(client, token).await {
+        Ok(channel) => channel,
+        Err(error) => {
+            if matches!(error, ApiError::Unauthorized) {
+                active.session.invalidate_access_token();
+            }
+            return GoogleConnection::Retry { message: None };
+        }
     };
     active.channel = Some(channel.clone());
-    Ok(GoogleConnection::Connected { channel })
+    GoogleConnection::Connected { channel }
+}
+
+async fn unrestored(connection: &mut Option<Connection>, error: TokenError) -> GoogleConnection {
+    match error {
+        TokenError::Reauthorize => match clear_connection(connection).await {
+            Ok(()) => GoogleConnection::Reauthorize,
+            Err(message) => GoogleConnection::Retry {
+                message: Some(message),
+            },
+        },
+        TokenError::Retry(_) => GoogleConnection::Retry { message: None },
+    }
 }
 
 #[tauri::command]
@@ -86,8 +139,9 @@ async fn connect_google(
     state: State<'_, AppState>,
     credentials: Credentials,
 ) -> Result<Channel, String> {
-    let mut connection = state.connection.lock().await;
-    if connection.is_some() {
+    let mut google = state.google.lock().await;
+    google.claim_credentials(&app).await?;
+    if google.connection.is_some() {
         return Err("接続中です。チャンネルを切り替えるには先に切断してください。".into());
     }
     let mut session = oauth::authorize(&state.client, credentials, |url| {
@@ -100,7 +154,7 @@ async fn connect_google(
         .await
         .map_err(|error| error.message().to_owned())?;
     session.persist().await?;
-    *connection = Some(Connection {
+    google.connection = Some(Connection {
         session,
         channel: Some(channel.clone()),
     });
@@ -108,29 +162,32 @@ async fn connect_google(
 }
 
 #[tauri::command]
-async fn disconnect_google(state: State<'_, AppState>) -> Result<(), String> {
-    let mut connection = state.connection.lock().await;
-    if let Some(active) = connection.as_ref() {
+async fn disconnect_google(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut google = state.google.lock().await;
+    google.claim_credentials(&app).await?;
+    if let Some(active) = google.connection.as_ref() {
         active.session.grant.revoke(&state.client).await?;
     } else if let Some(grant) = credential_store::load().await? {
         grant.revoke(&state.client).await?;
     }
-    credential_store::clear().await?;
-    *connection = None;
+    clear_connection(&mut google.connection).await?;
     Ok(())
 }
 
 #[tauri::command]
-async fn load_playlist(state: State<'_, AppState>, url: String) -> Result<Playlist, String> {
-    let mut connection = state.connection.lock().await;
-    let (session, channel) = connected(&mut connection)?;
-    let token = session
-        .access_token(&state.client)
-        .await
-        .map_err(TokenError::message)?;
-    youtube::playlist(&state.client, token, &channel.id, &url)
-        .await
-        .map_err(|error| error.message().to_owned())
+async fn load_playlist(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<Playlist, OperationError> {
+    let mut google = state.google.lock().await;
+    let (token, channel_id) = youtube_access(&state.client, &mut google.connection).await?;
+    match youtube::playlist(&state.client, &token, &channel_id, &url).await {
+        Ok(playlist) => Ok(playlist),
+        Err(error) => Err(youtube_failure(&state.client, &mut google.connection, error).await),
+    }
 }
 
 #[tauri::command]
@@ -139,35 +196,79 @@ async fn apply_video(
     video_id: String,
     expected: Metadata,
     draft: Metadata,
-) -> Result<ApplyResult, String> {
-    let mut connection = state.connection.lock().await;
-    let (session, channel) = connected(&mut connection)?;
-    let token = session
-        .access_token(&state.client)
-        .await
-        .map_err(TokenError::message)?;
-    youtube::apply(
+) -> Result<ApplyResult, OperationError> {
+    let mut google = state.google.lock().await;
+    let (token, channel_id) = youtube_access(&state.client, &mut google.connection).await?;
+    let result = youtube::apply(
         &state.client,
-        token,
-        &channel.id,
+        &token,
+        &channel_id,
         &video_id,
         &expected,
         &draft,
     )
-    .await
-    .map_err(|error| error.message().to_owned())
+    .await;
+    match result {
+        Ok(result) => Ok(result),
+        Err(error) => Err(youtube_failure(&state.client, &mut google.connection, error).await),
+    }
 }
 
-fn connected(
-    connection: &mut Option<Connection>,
-) -> Result<(&mut Session, &Channel), &'static str> {
-    match connection {
-        Some(Connection {
-            session,
-            channel: Some(channel),
-        }) => Ok((session, channel)),
-        _ => Err("Google に接続してください。"),
+#[derive(Serialize)]
+#[serde(untagged)]
+enum OperationError {
+    Message(String),
+    Connection(GoogleConnection),
+}
+
+impl OperationError {
+    fn message(message: impl Into<String>) -> Self {
+        Self::Message(message.into())
     }
+}
+
+async fn youtube_access(
+    client: &Client,
+    connection: &mut Option<Connection>,
+) -> Result<(String, String), OperationError> {
+    let Some(Connection {
+        session,
+        channel: Some(channel),
+    }) = connection
+    else {
+        return Err(OperationError::message("Google に接続してください。"));
+    };
+
+    match session.access_token(client).await {
+        Ok(token) => Ok((token.to_owned(), channel.id.clone())),
+        Err(TokenError::Reauthorize) => {
+            clear_connection(connection)
+                .await
+                .map_err(OperationError::message)?;
+            Err(OperationError::Connection(GoogleConnection::Reauthorize))
+        }
+        Err(TokenError::Retry(message)) => Err(OperationError::message(message)),
+    }
+}
+
+async fn youtube_failure(
+    client: &Client,
+    connection: &mut Option<Connection>,
+    error: ApiError,
+) -> OperationError {
+    if let ApiError::Unauthorized = error
+        && let Some(active) = connection.as_mut()
+    {
+        active.session.invalidate_access_token();
+        // Refresh credentials without replaying a request that may have tried to update a video.
+        return match youtube_access(client, connection).await {
+            Ok(_) => {
+                OperationError::message("Google の認証を更新しました。もう一度操作してください。")
+            }
+            Err(error) => error,
+        };
+    }
+    OperationError::message(error.message())
 }
 
 #[tauri::command]
@@ -189,7 +290,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
             client,
-            connection: Mutex::new(None),
+            google: Mutex::new(GoogleState::default()),
         })
         .invoke_handler(tauri::generate_handler![
             restore_google,
