@@ -12,6 +12,8 @@ import {
 } from "./lib/editor.js";
 
 type Channel = { id: string; title: string };
+type GoogleConnection =
+  { status: "connected"; channel: Channel } | { status: "disconnected" | "reauthorize" | "retry" };
 type Playlist = { id: string; items: PlaylistItem[] };
 type ApplyResult = { kind: "saved" | "conflict"; metadata: Metadata };
 type Outcome = "saved" | "failed" | "conflict";
@@ -47,6 +49,7 @@ const occurrences = new Map<string, number[]>();
 const rowRefreshers: (() => void)[] = [];
 const templateControls: (HTMLInputElement | HTMLButtonElement)[] = [];
 let channel: Channel | null = null;
+let restoreStatus: "restoring" | "retry" | null = null;
 let playlist: Playlist | null = null;
 let finalVideoId: string | null = null;
 let templateRevision = 0;
@@ -85,6 +88,7 @@ function fieldLabel(text: string, input?: HTMLInputElement | HTMLTextAreaElement
 
 const accountButton = query<HTMLButtonElement>("#account-button");
 const accountName = query("#account-name");
+const accountRetry = query<HTMLButtonElement>("#account-retry");
 const playlistUrl = query<HTMLInputElement>("#playlist-url");
 const loadButton = query<HTMLButtonElement>("#load-button");
 const finalSelect = query<HTMLSelectElement>("#final-video");
@@ -162,16 +166,22 @@ function refreshPlaylist(): void {
 }
 
 function refreshControls(): void {
+  const canDisconnect = channel !== null || restoreStatus === "retry";
   accountButton.disabled = busy;
-  accountButton.textContent = channel ? "接続を解除" : "Google に接続";
-  accountButton.classList.toggle("secondary", !channel);
+  accountButton.textContent = canDisconnect ? "接続を解除" : "Google に接続";
+  if (restoreStatus === "restoring") accountButton.textContent = "接続を復元中…";
+  accountButton.classList.toggle("secondary", !canDisconnect);
+  accountRetry.hidden = restoreStatus !== "retry";
+  accountRetry.disabled = busy;
   accountName.hidden = !channel;
   accountName.textContent = channel ? `ログイン中: ${channel.title}` : "";
   playlistUrl.disabled = busy;
   loadButton.disabled = busy || !channel;
-  query("#load-hint").textContent = channel
+  const loadHint = query("#load-hint");
+  loadHint.textContent = channel
     ? "動画・ライブをプレイリスト順に表示します。"
     : "Google に接続してプレイリストを読み込んでください。";
+  if (restoreStatus) loadHint.textContent = "Google の接続を復元すると読み込めます。";
   finalSelect.disabled = busy;
   addTemplate.disabled = busy;
   generateButton.disabled = busy || !drafts.size;
@@ -753,9 +763,40 @@ async function load(): Promise<void> {
   }
 }
 
+async function restoreGoogle(): Promise<void> {
+  restoreStatus = "restoring";
+  markBusy(true);
+  displayNotice("");
+  const result = await invoke<GoogleConnection>("restore_google").catch((): GoogleConnection => ({
+    status: "retry",
+  }));
+  restoreStatus = null;
+  switch (result.status) {
+    case "connected":
+      channel = result.channel;
+      break;
+    case "reauthorize":
+      displayNotice(
+        "Google の接続が失効しました。「Google に接続」から再ログインしてください。",
+        true,
+      );
+      break;
+    case "retry":
+      restoreStatus = "retry";
+      displayNotice(
+        "Google の接続を復元できませんでした。通信状況や OS の認証情報の保管設定を確認して再試行してください。",
+        true,
+      );
+      break;
+    case "disconnected":
+      break;
+  }
+  markBusy(false);
+}
+
 async function toggleAccount(): Promise<void> {
   if (busy) return;
-  if (!channel) {
+  if (!channel && restoreStatus !== "retry") {
     credentialsForm.reset();
     credentialsError.hidden = true;
     credentialsDialog.showModal();
@@ -773,6 +814,7 @@ async function toggleAccount(): Promise<void> {
   try {
     await invoke("disconnect_google");
     channel = null;
+    restoreStatus = null;
     displayNotice("");
     setPlaylist(null);
     playlistUrl.value = "";
@@ -829,6 +871,9 @@ async function connect(): Promise<void> {
 }
 
 accountButton.addEventListener("click", () => void toggleAccount());
+accountRetry.addEventListener("click", () => {
+  if (!busy && restoreStatus === "retry") void restoreGoogle();
+});
 query("#cancel-connect").addEventListener("click", () => credentialsDialog.close());
 credentialsDialog.addEventListener("cancel", (event) => {
   if (busy) event.preventDefault();
@@ -863,4 +908,4 @@ generateButton.addEventListener("click", generate);
 applyAll.addEventListener("click", () => void saveBatch(false));
 retry.addEventListener("click", () => void saveBatch(true));
 renderTemplate();
-refreshControls();
+void restoreGoogle();
