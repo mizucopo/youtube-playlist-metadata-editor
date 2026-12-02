@@ -145,15 +145,37 @@ function isReauthorizationError(error: unknown): error is Reauthorization {
 }
 
 async function confirmAction(title: string, message: string, label: string): Promise<boolean> {
+  if (confirmDialog.open) return false;
   query("#confirm-title").textContent = title;
   query("#confirm-message").textContent = message;
-  query("#confirm-button").textContent = label;
-  confirmDialog.returnValue = "";
+  const confirmButton = query<HTMLButtonElement>("#confirm-button");
+  confirmButton.textContent = label;
   confirmDialog.showModal();
-  await new Promise<void>((resolve) => {
-    confirmDialog.addEventListener("close", () => resolve(), { once: true });
+  return new Promise<boolean>((resolve) => {
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const finish = (confirmed: boolean): void => {
+      listeners.abort();
+      confirmDialog.close();
+      resolve(confirmed);
+    };
+    confirmDialog.addEventListener(
+      "submit",
+      (event) => {
+        event.preventDefault();
+        finish(event.submitter === confirmButton);
+      },
+      options,
+    );
+    confirmDialog.addEventListener(
+      "cancel",
+      (event) => {
+        event.preventDefault();
+        finish(false);
+      },
+      options,
+    );
   });
-  return confirmDialog.returnValue === "confirm";
 }
 
 function isChanged(draft: Draft): boolean {
@@ -831,7 +853,10 @@ function renderPlaylistChoices(): void {
   for (const choice of matches) {
     const option = button(choice.title, "secondary", () => void selectPlaylist(choice.id));
     if (isDuplicate(choice.title)) option.append(node("small", "", choice.id));
-    if (choice.id === selected?.id) option.setAttribute("aria-current", "true");
+    if (choice.id === selected?.id) {
+      option.setAttribute("aria-current", "true");
+      option.title = "選択中のプレイリストを再読み込み";
+    }
     const row = node("li");
     row.append(option);
     playlistOptions.append(row);
@@ -884,13 +909,14 @@ async function loadOwnedPlaylists(): Promise<void> {
 }
 
 async function selectPlaylist(id: string): Promise<void> {
-  if (busy || !channel || id === playlist?.id) return;
+  if (busy || !channel) return;
+  const reloading = id === playlist?.id;
   if (
     [...drafts.values()].some(isChanged) &&
     !(await confirmAction(
-      "プレイリストを切り替える",
-      "切り替えると未適用の下書きは消去されます。",
-      "切り替える",
+      reloading ? "プレイリストを再読み込み" : "プレイリストを切り替える",
+      "読み込みが完了すると未適用の下書きは消去されます。",
+      reloading ? "再読み込み" : "切り替える",
     ))
   )
     return;
