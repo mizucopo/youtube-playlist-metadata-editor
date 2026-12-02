@@ -21,13 +21,13 @@ macOS の初回起動時に開発元を確認できないと表示された場�
 
 ### Linux（x86_64）での起動
 
-Linux 版は Ubuntu 22.04 x86_64 でビルドしています。実行にはデスクトップセッションと WebKitGTK 4.1、GTK 3、libxdo が必要です。Google への接続には、既定の Web ブラウザーを設定してください。
+Linux 版は Ubuntu 22.04 x86_64 でビルドしています。実行にはデスクトップセッションと WebKitGTK 4.1、GTK 3、D-Bus が必要です。Google への接続には、既定の Web ブラウザーを設定してください。
 
 Ubuntu 22.04 での起動手順です。`<version>` はダウンロードした ZIP のバージョンに置き換えます。
 
 ```bash
 sudo apt update
-sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libxdo3 xdg-utils unzip
+sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libdbus-1-3 xdg-utils unzip
 unzip 'youtube-playlist-metadata-editor-<version>-linux-x86_64.zip' -d playlist-editor
 cd playlist-editor
 ./youtube-playlist-metadata-editor
