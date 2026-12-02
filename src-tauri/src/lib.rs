@@ -2,7 +2,7 @@ mod credential_store;
 mod oauth;
 mod youtube;
 
-use std::{fs::File, time::Duration};
+use std::{fs::File, sync::Arc, time::Duration};
 
 use oauth::{Credentials, Session, TokenError};
 use reqwest::Client;
@@ -11,11 +11,11 @@ use tauri::{Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
-use youtube::{ApiError, ApplyResult, Channel, Metadata, Playlist};
+use youtube::{ApiError, ApplyResult, Channel, Metadata, Playlist, PlaylistChoice};
 
 struct Connection {
     session: Session,
-    channel: Option<Channel>,
+    channel: Option<Arc<Channel>>,
 }
 
 struct AppState {
@@ -106,7 +106,7 @@ async fn restore_connection(
         .expect("the restored session is present");
     if let Some(channel) = &active.channel {
         return GoogleConnection::Connected {
-            channel: channel.clone(),
+            channel: channel.as_ref().clone(),
         };
     }
     let token = match active.session.access_token(client).await {
@@ -122,7 +122,7 @@ async fn restore_connection(
             return GoogleConnection::Retry { message: None };
         }
     };
-    active.channel = Some(channel.clone());
+    active.channel = Some(Arc::new(channel.clone()));
     GoogleConnection::Connected { channel }
 }
 
@@ -156,7 +156,7 @@ async fn connect_google(
     session.persist().await?;
     google.connection = Some(Connection {
         session,
-        channel: Some(channel.clone()),
+        channel: Some(Arc::new(channel.clone())),
     });
     Ok(channel)
 }
@@ -197,13 +197,46 @@ async fn disconnect_google(
 }
 
 #[tauri::command]
+async fn list_owned_playlists(
+    state: State<'_, AppState>,
+) -> Result<Vec<PlaylistChoice>, OperationError> {
+    let (token, channel) = {
+        let mut google = state.google.lock().await;
+        youtube_access(&state.client, &mut google.connection).await?
+    };
+    match youtube::owned_playlists(&state.client, &token).await {
+        Ok(playlists) => Ok(playlists),
+        Err(ApiError::Unauthorized) => {
+            let mut google = state.google.lock().await;
+            // Disconnect can run during pagination. Only refresh the session that made this request.
+            if let Some(active) = google.connection.as_ref()
+                && active
+                    .channel
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &channel))
+                && active.session.current_token() == token
+            {
+                return Err(youtube_failure(
+                    &state.client,
+                    &mut google.connection,
+                    ApiError::Unauthorized,
+                )
+                .await);
+            }
+            Err(OperationError::message(ApiError::Unauthorized.message()))
+        }
+        Err(error) => Err(OperationError::message(error.message())),
+    }
+}
+
+#[tauri::command]
 async fn load_playlist(
     state: State<'_, AppState>,
-    url: String,
+    playlist_id: String,
 ) -> Result<Playlist, OperationError> {
     let mut google = state.google.lock().await;
-    let (token, channel_id) = youtube_access(&state.client, &mut google.connection).await?;
-    match youtube::playlist(&state.client, &token, &channel_id, &url).await {
+    let (token, channel) = youtube_access(&state.client, &mut google.connection).await?;
+    match youtube::playlist(&state.client, &token, &channel.id, playlist_id).await {
         Ok(playlist) => Ok(playlist),
         Err(error) => Err(youtube_failure(&state.client, &mut google.connection, error).await),
     }
@@ -217,11 +250,11 @@ async fn apply_video(
     draft: Metadata,
 ) -> Result<ApplyResult, OperationError> {
     let mut google = state.google.lock().await;
-    let (token, channel_id) = youtube_access(&state.client, &mut google.connection).await?;
+    let (token, channel) = youtube_access(&state.client, &mut google.connection).await?;
     let result = youtube::apply(
         &state.client,
         &token,
-        &channel_id,
+        &channel.id,
         &video_id,
         &expected,
         &draft,
@@ -249,7 +282,7 @@ impl OperationError {
 async fn youtube_access(
     client: &Client,
     connection: &mut Option<Connection>,
-) -> Result<(String, String), OperationError> {
+) -> Result<(String, Arc<Channel>), OperationError> {
     let Some(Connection {
         session,
         channel: Some(channel),
@@ -259,7 +292,7 @@ async fn youtube_access(
     };
 
     match session.access_token(client).await {
-        Ok(token) => Ok((token.to_owned(), channel.id.clone())),
+        Ok(token) => Ok((token.to_owned(), Arc::clone(channel))),
         Err(TokenError::Reauthorize) => {
             Err(OperationError::Connection(reauthorize(connection).await))
         }
@@ -312,6 +345,7 @@ pub fn run() {
             restore_google,
             connect_google,
             disconnect_google,
+            list_owned_playlists,
             load_playlist,
             apply_video,
             copy_description
