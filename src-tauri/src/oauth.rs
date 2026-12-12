@@ -8,27 +8,16 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, Url};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::{net::TcpListener, sync::mpsc, time::timeout};
 
-use crate::credential_store;
+pub(crate) use crate::credential_store::Credentials;
+use crate::credential_store::{self, StoredGrant};
 
 const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 const REVOKE_ENDPOINT: &str = "https://oauth2.googleapis.com/revoke";
 const YOUTUBE_SCOPE: &str = "https://www.googleapis.com/auth/youtube.force-ssl";
-
-#[derive(Deserialize, Serialize)]
-pub(crate) struct Credentials {
-    client_id: String,
-    client_secret: String,
-}
-
-#[derive(Deserialize, Serialize)]
-pub(crate) struct StoredGrant {
-    credentials: Credentials,
-    refresh_token: String,
-}
 
 impl StoredGrant {
     fn replace_refresh_token(&mut self, replacement: Option<String>) -> bool {
