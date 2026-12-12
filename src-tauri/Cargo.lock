@@ -5805,7 +5805,7 @@ name = "youtube-playlist-metadata-editor"
 version = "2.0.1"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "keyring",
  "rand 0.9.5",
  "reqwest 0.12.28",
