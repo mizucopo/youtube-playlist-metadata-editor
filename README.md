@@ -19,6 +19,24 @@ Windows 版の起動には Microsoft Edge WebView2 Runtime が必要です。未
 
 macOS の初回起動時に開発元を確認できないと表示された場合は、上記の GitHub Releases から入手したことを確認し、Apple の案内を参照してください。[Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)
 
+### 旧識別子の配布版（2.0.3 など）からの切り替え
+
+アプリの識別子を `io.github.mizucopo.youtube-playlist-metadata-editor` から `dev.mizu.youtube-playlist-metadata-editor` に変更しました。**初めて新しい識別子の版を使うときは、Google への再接続とプレイリストごとの「最終回」の再設定が必要です。** 旧版の設定や認証情報は自動で読み込んだり削除したりしません。YouTube に適用済みの変更はそのままです。
+
+1. 旧版で「最終回」に指定した動画を控え、必要な下書きを別途保存してからアプリを終了します。接続の解除は不要です。
+2. GitHub Releases から更新する場合は、上の表にある同じ端末向けの ZIP を別のフォルダーに展開して新版を開きます。Mac で Homebrew を使っている場合は、新版の Cask が公開された後に `brew update` と `brew upgrade --cask mizucopo/tap/youtube-playlist-metadata-editor` を実行します。アプリ内の自動更新はありません。
+3. 新版の「Google に接続」で、手元のデスクトップ用 OAuth クライアント JSON を選び直し、ブラウザーでアクセスを許可します。チャンネルを確認し、各プレイリストで「最終回」を指定し直してください。
+
+旧版に戻しても、新版で保存した内容は旧版に移りません。旧版の接続が失効していたら再接続してください。どちらかで「接続を解除」すると、同じ Google アカウントとプロジェクトを使うもう一方の接続も失効することがあります。[Google の認可取り消しの範囲](https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke)
+
+「最終回」と接続済みの目印は WebView のローカルストレージに、OAuth クライアント情報と更新トークンは OS の資格情報ストアに保存します。下表の `<ID>` は各版の識別子です。接続を管理するロックも識別子ごとに分かれるため、新旧のアプリは同時に使わず、片方を終了してから切り替えてください。
+
+| 配布版                       | WebView の保存領域                                         | Google の資格情報                                         |
+| ---------------------------- | ---------------------------------------------------------- | --------------------------------------------------------- |
+| macOS ARM64（ZIP・Homebrew） | バンドル ID ごとの WebKit 領域                             | キーチェーンのサービス `<ID>`、アカウント `google-oauth`  |
+| Windows x64・ARM64（ZIP）    | `%LOCALAPPDATA%\<ID>` 配下                                 | 資格情報マネージャーの `google-oauth.<ID>`                |
+| Linux x86_64（ZIP）          | `$XDG_DATA_HOME/<ID>` 配下（既定は `~/.local/share/<ID>`） | Secret Service のサービス `<ID>`、ユーザー `google-oauth` |
+
 ### Linux（x86_64）での起動
 
 Linux 版は Ubuntu 22.04 x86_64 でビルドしています。実行にはデスクトップセッションと WebKitGTK 4.1、GTK 3、D-Bus が必要です。Google への接続には、既定の Web ブラウザーと、GNOME Keyring などの Secret Service 対応の資格情報ストアが必要です。ログイン時にストアのロックを解除してください。

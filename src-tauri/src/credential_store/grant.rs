@@ -63,10 +63,7 @@ where
         }
         // The native stores block and may prompt the user to unlock the keychain.
         tokio::task::spawn_blocking(move || {
-            let entry = (self.0)(
-                "io.github.mizucopo.youtube-playlist-metadata-editor",
-                "google-oauth",
-            )?;
+            let entry = (self.0)("dev.mizu.youtube-playlist-metadata-editor", "google-oauth")?;
             operation(entry)
         })
         .await

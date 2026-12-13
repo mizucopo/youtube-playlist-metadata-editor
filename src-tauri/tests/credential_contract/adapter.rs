@@ -14,8 +14,7 @@ use std::{
 };
 use tauri::async_runtime::block_on;
 
-const SERVICE: &str = "io.github.mizucopo.youtube-playlist-metadata-editor";
-const LEGACY: &str = "fixture-legacy";
+const LEGACY_SERVICE: &str = "io.github.mizucopo.youtube-playlist-metadata-editor";
 type Key = (String, String, String);
 
 #[derive(Default)]
@@ -122,7 +121,7 @@ impl Harness {
         let second = platform == Platform::Windows && field == "provider-b";
         GrantStore(move |service: &str, account: &str| {
             let mut state = memory.lock().unwrap();
-            if account == LEGACY {
+            if service == LEGACY_SERVICE {
                 state.legacy_accesses += 1;
             }
             if state.unavailable {
@@ -223,28 +222,43 @@ impl Harness {
     }
 
     fn legacy_key(&self) -> Key {
-        (self.scope.clone(), SERVICE.into(), LEGACY.into())
+        (
+            self.scope.clone(),
+            LEGACY_SERVICE.into(),
+            "google-oauth".into(),
+        )
     }
 
-    pub fn new_with_legacy_only(platform: Platform, _field: &str, value: &str) -> Self {
+    pub fn new_with_legacy_only(platform: Platform, field: &str, value: &str) -> Self {
         let mut harness = Self::new(platform);
+        let mut grant = StoredGrant {
+            credentials: Credentials {
+                client_id: "old-client".into(),
+                client_secret: "old-secret".into(),
+            },
+            refresh_token: "old-token".into(),
+        };
+        *Self::component(&mut grant, field) = value.into();
         harness
             .memory
             .lock()
             .unwrap()
             .items
-            .insert(harness.legacy_key(), value.as_bytes().to_vec());
+            .insert(harness.legacy_key(), serde_json::to_vec(&grant).unwrap());
         harness.restart();
         harness
     }
 
-    pub fn legacy_only_value(&self, _field: &str) -> Option<String> {
+    pub fn legacy_only_value(&self, field: &str) -> Option<String> {
         self.memory
             .lock()
             .unwrap()
             .items
             .get(&self.legacy_key())
-            .map(|raw| String::from_utf8(raw.clone()).unwrap())
+            .map(|raw| {
+                let mut grant = serde_json::from_slice(raw).unwrap();
+                std::mem::take(Self::component(&mut grant, field))
+            })
     }
 
     pub fn legacy_accesses(&self) -> usize {
@@ -280,9 +294,12 @@ impl Harness {
 }
 
 #[test]
-fn existing_google_grant_wire_format_and_identity_are_unchanged() {
+fn google_grant_uses_tauri_identifier_and_preserves_wire_format() {
     let mut harness = Harness::new(Platform::Macos);
-    let key = ("production".into(), SERVICE.into(), "google-oauth".into());
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    let service = config["identifier"].as_str().unwrap();
+    let key = ("production".into(), service.into(), "google-oauth".into());
     let original =
         br#"{"credentials":{"client_id":"client","client_secret":"secret"},"refresh_token":"old"}"#;
     harness
