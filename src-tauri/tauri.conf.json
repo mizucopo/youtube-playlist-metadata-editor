@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "YouTube Playlist Metadata Editor",
-  "version": "2.0.1",
-  "identifier": "io.github.mizucopo.youtube-playlist-metadata-editor",
+  "version": "3.0.0",
+  "identifier": "dev.mizu.youtube-playlist-metadata-editor",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
