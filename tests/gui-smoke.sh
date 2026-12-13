@@ -6,9 +6,27 @@ identifier=$(node -p 'require("./src-tauri/tauri.conf.json").identifier')
 tr -d '\r' < .copier-answers.yml | grep -Fxq "tauri_identifier: $identifier"
 case "$1" in
   *-apple-darwin)
-    data="$HOME/Library/Application Support"
     plist="$(dirname "$2")/../Info.plist"
     test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "$identifier"
+
+    # The common liveness probe stops the app after five seconds. If WebKit
+    # has not reached restore_google, keep a second launch alive on CI.
+    data="$HOME/Library/Application Support"
+    if [[ ${GITHUB_ACTIONS:-} == true && ! -f "$data/$identifier/google-oauth.lock" ]]; then
+      "$2" &
+      pid=$!
+      trap 'kill -KILL "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+      for ((attempt = 0; attempt < 45; attempt++)); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+          echo "Packaged macOS app exited before WebView startup" >&2
+          exit 1
+        fi
+        if [[ -f "$data/$identifier/google-oauth.lock" ]]; then
+          break
+        fi
+        sleep 1
+      done
+    fi
     ;;
   *-pc-windows-msvc) data=$(cygpath -u "$LOCALAPPDATA") ;;
   *-unknown-linux-gnu) data=${XDG_DATA_HOME:-"$HOME/.local/share"} ;;
