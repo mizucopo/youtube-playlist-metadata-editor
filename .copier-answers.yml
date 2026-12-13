@@ -12,7 +12,7 @@ release_type: tauri
 rust_version: stable
 tauri_distribution_licenses:
 - THIRD-PARTY-LICENSES.txt
-tauri_identifier: io.github.mizucopo.youtube-playlist-metadata-editor
+tauri_identifier: dev.mizu.youtube-playlist-metadata-editor
 tauri_package_name: youtube-playlist-metadata-editor
 tauri_product_name: YouTube Playlist Metadata Editor
 tauri_release_commit: main
