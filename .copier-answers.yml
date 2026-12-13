@@ -1,4 +1,4 @@
-_commit: 6136b31
+_commit: acb40ff
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
@@ -10,20 +10,8 @@ project_name: youtube-playlist-metadata-editor
 project_version: 0.1.0
 release_type: tauri
 rust_version: stable
-tauri_distribution_licenses:
-- THIRD-PARTY-LICENSES.txt
 tauri_identifier: dev.mizu.youtube-playlist-metadata-editor
-tauri_package_name: youtube-playlist-metadata-editor
 tauri_product_name: YouTube Playlist Metadata Editor
-tauri_release_commit: main
-tauri_release_targets:
-- x86_64-unknown-linux-gnu
-- x86_64-pc-windows-msvc
-- aarch64-pc-windows-msvc
-- aarch64-apple-darwin
-tauri_updater_public_key: ''
-tauri_updater_repository: ''
-tauri_updater_targets: []
 use_chrome_extension: false
 use_docker: false
 use_mit_license: false
