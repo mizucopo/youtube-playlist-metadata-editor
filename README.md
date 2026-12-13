@@ -4,27 +4,29 @@ YouTubeのプレイリストを起点に動画・ライブのタイトルと概�
 
 ## ダウンロード
 
-公開版は [GitHub Releases](https://github.com/mizucopo/youtube-playlist-metadata-editor/releases) の Assets から、利用する端末に合う ZIP をダウンロードしてください。
+公開版は [GitHub Releases](https://github.com/mizucopo/youtube-playlist-metadata-editor/releases) の Assets から、利用する端末に合うファイルをダウンロードしてください。
 
-| 端末                 | ZIP の末尾           |
-| -------------------- | -------------------- |
-| Mac（Apple Silicon） | `-macos-arm64.zip`   |
-| Windows（x64）       | `-windows-x64.zip`   |
-| Windows（ARM64）     | `-windows-arm64.zip` |
-| Linux（x86_64）      | `-linux-x86_64.zip`  |
+| 端末                 | ファイル名の末尾         |
+| -------------------- | ------------------------ |
+| Mac（Apple Silicon） | `-macos-arm64.zip`       |
+| Windows（x64）       | `-windows-x64.zip`       |
+| Windows（ARM64）     | `-windows-arm64.zip`     |
+| Linux（x86_64）      | `-linux-x86_64.AppImage` |
 
-ZIP を展開し、macOS では `.app`、Windows では `.exe` を開きます。Linux では下記の手順で起動します。「Google に接続」で、次の手順で用意した OAuth クライアント JSON を選びます。
+macOS と Windows では ZIP を展開し、それぞれ `.app`、`.exe` を開きます。Linux では[下記の手順](#linuxx86_64での起動)で AppImage を起動します。「Google に接続」で、次の手順で用意した OAuth クライアント JSON を選びます。
 
 Windows 版の起動には Microsoft Edge WebView2 Runtime が必要です。未インストールの場合は、Microsoft の配布ページにある「Evergreen ブートストラップ」からインストーラーを入手して実行してください。[WebView2 Runtime のダウンロード](https://developer.microsoft.com/ja-jp/microsoft-edge/webview2/#download-section)
 
 macOS の初回起動時に開発元を確認できないと表示された場合は、上記の GitHub Releases から入手したことを確認し、Apple の案内を参照してください。[Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)
+
+macOS ARM64 と Linux x86_64（AppImage）の対応版では、起動時に新しい安定版を確認します。未適用の下書きやテンプレートの編集がある間は案内を保留します。「更新して再起動」を選ぶと署名を確認して更新します。「あとで」や「このバージョンはスキップ」も選べます。Windows とアプリ内更新に対応していない旧版は手動で更新してください。
 
 ### 旧識別子の配布版（2.0.3 など）からの切り替え
 
 アプリの識別子を `io.github.mizucopo.youtube-playlist-metadata-editor` から `dev.mizu.youtube-playlist-metadata-editor` に変更しました。**初めて新しい識別子の版を使うときは、Google への再接続とプレイリストごとの「最終回」の再設定が必要です。** 旧版の設定や認証情報は自動で読み込んだり削除したりしません。YouTube に適用済みの変更はそのままです。
 
 1. 旧版で「最終回」に指定した動画を控え、必要な下書きを別途保存してからアプリを終了します。接続の解除は不要です。
-2. GitHub Releases から更新する場合は、上の表にある同じ端末向けの ZIP を別のフォルダーに展開して新版を開きます。Mac で Homebrew を使っている場合は、新版の Cask が公開された後に `brew update` と `brew upgrade --cask mizucopo/tap/youtube-playlist-metadata-editor` を実行します。アプリ内の自動更新はありません。
+2. GitHub Releases から更新する場合は、上の表にある同じ端末向けのファイルを別のフォルダーに保存し、新版を開きます。Mac で Homebrew を使っている場合は、新版の Cask が公開された後に `brew update` と `brew upgrade --cask mizucopo/tap/youtube-playlist-metadata-editor` を実行します。
 3. 新版の「Google に接続」で、手元のデスクトップ用 OAuth クライアント JSON を選び直し、ブラウザーでアクセスを許可します。チャンネルを確認し、各プレイリストで「最終回」を指定し直してください。
 
 旧版に戻しても、新版で保存した内容は旧版に移りません。旧版の接続が失効していたら再接続してください。どちらかで「接続を解除」すると、同じ Google アカウントとプロジェクトを使うもう一方の接続も失効することがあります。[Google の認可取り消しの範囲](https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke)
@@ -35,23 +37,20 @@ macOS の初回起動時に開発元を確認できないと表示された場�
 | ---------------------------- | ---------------------------------------------------------- | --------------------------------------------------------- |
 | macOS ARM64（ZIP・Homebrew） | バンドル ID ごとの WebKit 領域                             | キーチェーンのサービス `<ID>`、アカウント `google-oauth`  |
 | Windows x64・ARM64（ZIP）    | `%LOCALAPPDATA%\<ID>` 配下                                 | 資格情報マネージャーの `google-oauth.<ID>`                |
-| Linux x86_64（ZIP）          | `$XDG_DATA_HOME/<ID>` 配下（既定は `~/.local/share/<ID>`） | Secret Service のサービス `<ID>`、ユーザー `google-oauth` |
+| Linux x86_64（AppImage）     | `$XDG_DATA_HOME/<ID>` 配下（既定は `~/.local/share/<ID>`） | Secret Service のサービス `<ID>`、ユーザー `google-oauth` |
 
 ### Linux（x86_64）での起動
 
 Linux 版は Ubuntu 22.04 x86_64 でビルドしています。実行にはデスクトップセッションと WebKitGTK 4.1、GTK 3、D-Bus が必要です。Google への接続には、既定の Web ブラウザーと、GNOME Keyring などの Secret Service 対応の資格情報ストアが必要です。ログイン時にストアのロックを解除してください。
 
-Ubuntu 22.04 での起動手順です。`<version>` はダウンロードした ZIP のバージョンに置き換えます。
+Ubuntu 22.04 では、AppImage を自分が書き込めるフォルダーに保存し、`playlist-editor.AppImage` に名前を変えてから、そのフォルダーで次の手順を実行します。
 
 ```bash
 sudo apt update
-sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libdbus-1-3 xdg-utils unzip
-unzip 'youtube-playlist-metadata-editor-<version>-linux-x86_64.zip' -d playlist-editor
-cd playlist-editor
-./youtube-playlist-metadata-editor
+sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libdbus-1-3 xdg-utils libfuse2
+chmod +x playlist-editor.AppImage
+./playlist-editor.AppImage
 ```
-
-展開ツールが実行権限を保持しなかった場合は、`chmod +x youtube-playlist-metadata-editor` を実行してから起動します。
 
 ## 起動と Google 接続
 

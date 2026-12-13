@@ -10,6 +10,7 @@ import {
   type PlaylistItem,
   type TemplateRow,
 } from "./lib/editor.js";
+import { startUpdater } from "./lib/updater.js";
 
 type Channel = { id: string; title: string };
 type Reauthorization = { status: "reauthorize"; message?: string | null };
@@ -41,10 +42,11 @@ type Draft = {
   saved: boolean;
 };
 
-const template: TemplateRow[] = [
+const defaultTemplate: TemplateRow[] = [
   { text: "前の動画：{{前の動画}}", selected: true },
   { text: "次の動画：{{次の動画}}", selected: true },
 ];
+const template = defaultTemplate.map((row) => ({ ...row }));
 const finalVideoStoragePrefix = "final-video:";
 const savedGoogleConnectionKey = "saved-google-connection";
 const reauthorizationNotice =
@@ -151,6 +153,7 @@ async function confirmAction(title: string, message: string, label: string): Pro
   const confirmButton = query<HTMLButtonElement>("#confirm-button");
   confirmButton.textContent = label;
   confirmDialog.showModal();
+  refreshUpdater();
   return new Promise<boolean>((resolve) => {
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
@@ -214,6 +217,7 @@ function refreshPlaylist(): void {
 }
 
 function refreshControls(): void {
+  refreshUpdater();
   const canDisconnect = channel !== null || restoreStatus === "retry";
   accountButton.disabled = busy;
   accountButton.textContent = canDisconnect ? "接続を解除" : "Google に接続";
@@ -839,6 +843,7 @@ function wasGoogleConnectionSaved(): boolean {
 }
 
 function renderPlaylistChoices(): void {
+  refreshUpdater();
   const items = playlistChoices.status === "ready" ? playlistChoices.items : [];
   const search = playlistSearch.value.trim().toLowerCase();
   const matches = items.filter(({ title }) => title.toLowerCase().includes(search));
@@ -975,6 +980,7 @@ async function toggleAccount(): Promise<void> {
     credentialsForm.reset();
     credentialsError.hidden = true;
     credentialsDialog.showModal();
+    refreshUpdater();
     return;
   }
   if (
@@ -1079,6 +1085,23 @@ finalSelect.addEventListener("change", () => {
 generateButton.addEventListener("click", generate);
 applyAll.addEventListener("click", () => void saveBatch(false));
 retry.addEventListener("click", () => void saveBatch(true));
+const refreshUpdater = startUpdater(
+  () =>
+    busy ||
+    playlistChoices.status === "loading" ||
+    credentialsDialog.open ||
+    confirmDialog.open ||
+    [...drafts.values()].some((draft) => isChanged(draft) || draft.conflict !== null) ||
+    // Template rows are local to this editing session, even after applying video changes.
+    template.length !== defaultTemplate.length ||
+    template.some(
+      ({ text, selected }, i) =>
+        text !== defaultTemplate[i]?.text || selected !== defaultTemplate[i]?.selected,
+    ),
+);
+for (const dialog of [confirmDialog, credentialsDialog]) {
+  dialog.addEventListener("close", refreshUpdater);
+}
 renderTemplate();
 renderPlaylistChoices();
 void restoreGoogle();

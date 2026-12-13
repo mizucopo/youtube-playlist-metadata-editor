@@ -1,5 +1,10 @@
+#[cfg(target_os = "linux")]
+mod appimage;
 mod credential_store;
 mod oauth;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod update_commands;
+pub mod update_policy;
 mod youtube;
 
 use std::{fs::File, sync::Arc, time::Duration};
@@ -11,6 +16,7 @@ use tauri::{Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
+use update_policy::UpdateGate;
 use youtube::{ApiError, ApplyResult, Channel, Metadata, Playlist, PlaylistChoice};
 
 struct Connection {
@@ -65,9 +71,11 @@ async fn reauthorize(connection: &mut Option<Connection>) -> GoogleConnection {
 
 #[tauri::command]
 async fn restore_google(
+    gate: State<'_, UpdateGate>,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<GoogleConnection, String> {
+    let _work = gate.begin_work()?;
     let mut google = state.google.lock().await;
     if let Err(message) = google.claim_credentials(&app).await {
         return Ok(GoogleConnection::Retry {
@@ -135,10 +143,12 @@ async fn unrestored(connection: &mut Option<Connection>, error: TokenError) -> G
 
 #[tauri::command]
 async fn connect_google(
+    gate: State<'_, UpdateGate>,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     credentials: Credentials,
 ) -> Result<Channel, String> {
+    let _work = gate.begin_work()?;
     let mut google = state.google.lock().await;
     google.claim_credentials(&app).await?;
     if google.connection.is_some() {
@@ -163,9 +173,11 @@ async fn connect_google(
 
 #[tauri::command]
 async fn disconnect_google(
+    gate: State<'_, UpdateGate>,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), OperationError> {
+    let _work = gate.begin_work().map_err(OperationError::message)?;
     let mut google = state.google.lock().await;
     google
         .claim_credentials(&app)
@@ -198,8 +210,10 @@ async fn disconnect_google(
 
 #[tauri::command]
 async fn list_owned_playlists(
+    gate: State<'_, UpdateGate>,
     state: State<'_, AppState>,
 ) -> Result<Vec<PlaylistChoice>, OperationError> {
+    let _work = gate.begin_work().map_err(OperationError::message)?;
     let (token, channel) = {
         let mut google = state.google.lock().await;
         youtube_access(&state.client, &mut google.connection).await?
@@ -231,9 +245,11 @@ async fn list_owned_playlists(
 
 #[tauri::command]
 async fn load_playlist(
+    gate: State<'_, UpdateGate>,
     state: State<'_, AppState>,
     playlist_id: String,
 ) -> Result<Playlist, OperationError> {
+    let _work = gate.begin_work().map_err(OperationError::message)?;
     let mut google = state.google.lock().await;
     let (token, channel) = youtube_access(&state.client, &mut google.connection).await?;
     match youtube::playlist(&state.client, &token, &channel.id, playlist_id).await {
@@ -244,11 +260,13 @@ async fn load_playlist(
 
 #[tauri::command]
 async fn apply_video(
+    gate: State<'_, UpdateGate>,
     state: State<'_, AppState>,
     video_id: String,
     expected: Metadata,
     draft: Metadata,
 ) -> Result<ApplyResult, OperationError> {
+    let _work = gate.begin_work().map_err(OperationError::message)?;
     let mut google = state.google.lock().await;
     let (token, channel) = youtube_access(&state.client, &mut google.connection).await?;
     let result = youtube::apply(
@@ -321,7 +339,12 @@ async fn youtube_failure(
 }
 
 #[tauri::command]
-async fn copy_description(app: tauri::AppHandle, description: String) -> Result<(), String> {
+async fn copy_description(
+    gate: State<'_, UpdateGate>,
+    app: tauri::AppHandle,
+    description: String,
+) -> Result<(), String> {
+    let _work = gate.begin_work()?;
     app.clipboard()
         .write_text(description)
         .map_err(|_| "概要欄をクリップボードにコピーできませんでした。".into())
@@ -334,7 +357,10 @@ pub fn run() {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("failed to initialize the HTTP client");
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().manage(UpdateGate::default());
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
@@ -342,6 +368,14 @@ pub fn run() {
             google: Mutex::new(GoogleState::default()),
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::should_offer_update,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::skip_update,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::download_update,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::install_update,
             restore_google,
             connect_google,
             disconnect_google,
