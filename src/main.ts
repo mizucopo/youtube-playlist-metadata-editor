@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 
 import {
@@ -125,6 +126,11 @@ const credentialsForm = query<HTMLFormElement>("#credentials-form");
 const credentialsFile = query<HTMLInputElement>("#credentials-file");
 const credentialsError = query("#credentials-error");
 const confirmDialog = query<HTMLDialogElement>("#confirm-dialog");
+
+async function showAppVersion(): Promise<void> {
+  const version = await getVersion().catch(() => null);
+  if (version) query("#app-version").textContent = `バージョン ${version}`;
+}
 
 function displayNotice(message: string, error = false): void {
   notice.hidden = !message;
@@ -1104,4 +1110,5 @@ for (const dialog of [confirmDialog, credentialsDialog]) {
 }
 renderTemplate();
 renderPlaylistChoices();
+void showAppVersion();
 void restoreGoogle();
