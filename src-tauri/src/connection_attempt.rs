@@ -1,46 +1,47 @@
-use std::sync::Mutex;
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 use tokio::sync::oneshot;
 
 const CANCELLED: &str = "Google への接続をキャンセルしました。";
 
 enum Phase<T> {
-    Idle,
     Registered,
-    Connecting { _cancel: oneshot::Sender<()> },
+    Connecting(oneshot::Sender<()>),
     Ready(T),
 }
 
-struct Attempt<T> {
-    id: u32,
-    phase: Phase<T>,
+// IPC registrations and cancellations can arrive out of order. Each command
+// may only touch its own attempt, independently of the active Google session.
+pub(crate) struct ConnectionAttempts<T> {
+    next_id: AtomicU32,
+    pending: Mutex<HashMap<u32, Phase<T>>>,
 }
-
-// Independent of the active Google session. Never hold this lock across an await.
-pub(crate) struct ConnectionAttempts<T>(Mutex<Attempt<T>>);
 
 impl<T> Default for ConnectionAttempts<T> {
     fn default() -> Self {
-        Self(Mutex::new(Attempt {
-            id: 0,
-            phase: Phase::Idle,
-        }))
+        Self {
+            next_id: AtomicU32::new(1),
+            pending: Mutex::default(),
+        }
     }
 }
 
 impl<T> ConnectionAttempts<T> {
     pub(crate) fn begin(&self) -> u32 {
-        let mut current = self.0.lock().unwrap();
-        current.id = current.id.wrapping_add(1);
-        // Dropping the previous sender also interrupts a superseded request.
-        current.phase = Phase::Registered;
-        current.id
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.pending.lock().unwrap().insert(id, Phase::Registered);
+        id
     }
 
     pub(crate) fn cancel(&self, id: u32) {
-        let mut current = self.0.lock().unwrap();
-        if current.id == id {
-            current.phase = Phase::Idle;
+        if let Some(Phase::Connecting(cancel)) = self.pending.lock().unwrap().remove(&id) {
+            let _ = cancel.send(());
         }
     }
 
@@ -51,11 +52,11 @@ impl<T> ConnectionAttempts<T> {
     ) -> Result<(), String> {
         let (cancel, cancelled) = oneshot::channel();
         {
-            let mut current = self.0.lock().unwrap();
-            if current.id != id || !matches!(current.phase, Phase::Registered) {
+            let mut pending = self.pending.lock().unwrap();
+            let Some(phase @ Phase::Registered) = pending.get_mut(&id) else {
                 return Err(CANCELLED.into());
-            }
-            current.phase = Phase::Connecting { _cancel: cancel };
+            };
+            *phase = Phase::Connecting(cancel);
         }
         let result = tokio::select! {
             biased;
@@ -63,30 +64,19 @@ impl<T> ConnectionAttempts<T> {
             result = connect => result,
         };
         // Cancellation may have raced the last poll of the network request.
-        let mut current = self.0.lock().unwrap();
-        if current.id != id || !matches!(current.phase, Phase::Connecting { .. }) {
+        let mut pending = self.pending.lock().unwrap();
+        if !matches!(pending.remove(&id), Some(Phase::Connecting(_))) {
             return Err(CANCELLED.into());
         }
-        match result {
-            Ok(value) => {
-                current.phase = Phase::Ready(value);
-                Ok(())
-            }
-            Err(error) => {
-                current.phase = Phase::Idle;
-                Err(error)
-            }
-        }
+        pending.insert(id, Phase::Ready(result?));
+        Ok(())
     }
 
     pub(crate) fn take_ready(&self, id: u32) -> Result<T, &'static str> {
-        let mut current = self.0.lock().unwrap();
-        if current.id == id
-            && let Phase::Ready(value) = std::mem::replace(&mut current.phase, Phase::Idle)
-        {
-            return Ok(value);
+        match self.pending.lock().unwrap().remove(&id) {
+            Some(Phase::Ready(value)) => Ok(value),
+            _ => Err(CANCELLED),
         }
-        Err(CANCELLED)
     }
 }
 
@@ -94,6 +84,24 @@ impl<T> ConnectionAttempts<T> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn late_registration_of_a_cancelled_attempt_does_not_interrupt_a_retry() {
+        tauri::async_runtime::block_on(async {
+            let attempts = ConnectionAttempts::default();
+            let retry = attempts.begin();
+            attempts
+                .prepare(retry, async {
+                    // The abandoned dialog's registration arrives after the retry started.
+                    let late = attempts.begin();
+                    attempts.cancel(late);
+                    Ok("retry")
+                })
+                .await
+                .unwrap();
+            assert_eq!(attempts.take_ready(retry), Ok("retry"));
+        });
+    }
 
     #[test]
     fn cancelling_a_stalled_request_drops_its_future_and_allows_immediate_retry() {
