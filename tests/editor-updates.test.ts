@@ -1,15 +1,44 @@
 // @vitest-environment jsdom
 
 import { readFileSync } from "node:fs";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { startUpdater } from "../src/lib/updater.js";
 
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/lib/updater.js", () => ({ startUpdater: vi.fn() }));
 
-it("waits for playlist loading and protects unapplied edits and session templates", async () => {
+beforeEach(() => {
+  vi.resetModules();
+  vi.clearAllMocks();
   document.documentElement.innerHTML = readFileSync("index.html", "utf8");
+  vi.mocked(startUpdater).mockReturnValue(vi.fn());
+});
+
+it("shows the running version without a playlist when Google is offline", async () => {
+  vi.mocked(getVersion).mockResolvedValueOnce("4.5.6-beta.1");
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("offline"));
+  await import("../src/main.js");
+
+  const version = document.querySelector("#app-version");
+  expect(version?.textContent).toBe("バージョン 4.5.6-beta.1");
+  expect(version?.closest("[hidden]")).toBeNull();
+  expect(document.querySelector("#account-retry")?.hasAttribute("hidden")).toBe(false);
+});
+
+it("keeps Google connection available if the version cannot be read", async () => {
+  vi.mocked(getVersion).mockRejectedValueOnce(new Error("unavailable"));
+  vi.mocked(invoke).mockResolvedValueOnce({ status: "disconnected" });
+  await import("../src/main.js");
+
+  expect(document.querySelector("#app-version")?.textContent).toBe("");
+  expect(document.querySelector<HTMLButtonElement>("#account-button")?.disabled).toBe(false);
+});
+
+it("waits for playlist loading and protects unapplied edits and session templates", async () => {
+  vi.mocked(getVersion).mockResolvedValueOnce("4.5.6");
   const states: boolean[] = [];
   vi.mocked(startUpdater).mockImplementation((busy) => () => {
     states.push(busy());
@@ -35,6 +64,7 @@ it("waits for playlist loading and protects unapplied edits and session template
   option.click();
   expect(states.at(-1)).toBe(true);
   await vi.waitFor(() => expect(states.at(-1)).toBe(false));
+  expect(document.querySelector("#app-version")?.textContent).toBe("バージョン 4.5.6");
   for (const selector of [
     "#draft-title-0",
     "#draft-description-0",
