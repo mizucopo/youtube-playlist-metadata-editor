@@ -1,5 +1,6 @@
 #[cfg(target_os = "linux")]
 mod appimage;
+mod connection_attempt;
 mod credential_store;
 mod oauth;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -9,6 +10,7 @@ mod youtube;
 
 use std::{fs::File, sync::Arc, time::Duration};
 
+use connection_attempt::ConnectionAttempts;
 use oauth::{Credentials, Session, TokenError};
 use reqwest::Client;
 use serde::Serialize;
@@ -27,6 +29,7 @@ struct Connection {
 struct AppState {
     client: Client,
     google: Mutex<GoogleState>,
+    attempts: ConnectionAttempts<(Session, Channel)>,
 }
 
 #[derive(Default)]
@@ -142,27 +145,62 @@ async fn unrestored(connection: &mut Option<Connection>, error: TokenError) -> G
 }
 
 #[tauri::command]
+fn begin_google_connection(state: State<'_, AppState>) -> u32 {
+    state.attempts.begin()
+}
+
+#[tauri::command]
+fn cancel_google_connection(state: State<'_, AppState>, attempt_id: u32) {
+    state.attempts.cancel(attempt_id);
+}
+
+const ALREADY_CONNECTED: &str = "接続中です。チャンネルを切り替えるには先に切断してください。";
+
+#[tauri::command]
 async fn connect_google(
     gate: State<'_, UpdateGate>,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    attempt_id: u32,
     credentials: Credentials,
+) -> Result<(), String> {
+    let _work = gate.begin_work()?;
+    state
+        .attempts
+        .prepare(attempt_id, async {
+            {
+                let mut google = state.google.lock().await;
+                google.claim_credentials(&app).await?;
+                if google.connection.is_some() {
+                    return Err(ALREADY_CONNECTED.into());
+                }
+            }
+            let session = oauth::authorize(&state.client, credentials, |url| {
+                app.opener()
+                    .open_url(url, None::<&str>)
+                    .map_err(|_| "既定のブラウザーを開けませんでした。".into())
+            })
+            .await?;
+            let channel = youtube::channel(&state.client, session.current_token())
+                .await
+                .map_err(|error| error.message().to_owned())?;
+            Ok((session, channel))
+        })
+        .await
+}
+
+#[tauri::command]
+async fn commit_google_connection(
+    gate: State<'_, UpdateGate>,
+    state: State<'_, AppState>,
+    attempt_id: u32,
 ) -> Result<Channel, String> {
     let _work = gate.begin_work()?;
     let mut google = state.google.lock().await;
-    google.claim_credentials(&app).await?;
+    let (mut session, channel) = state.attempts.take_ready(attempt_id)?;
     if google.connection.is_some() {
-        return Err("接続中です。チャンネルを切り替えるには先に切断してください。".into());
+        return Err(ALREADY_CONNECTED.into());
     }
-    let mut session = oauth::authorize(&state.client, credentials, |url| {
-        app.opener()
-            .open_url(url, None::<&str>)
-            .map_err(|_| "既定のブラウザーを開けませんでした。".into())
-    })
-    .await?;
-    let channel = youtube::channel(&state.client, session.current_token())
-        .await
-        .map_err(|error| error.message().to_owned())?;
     session.persist().await?;
     google.connection = Some(Connection {
         session,
@@ -366,6 +404,7 @@ pub fn run() {
         .manage(AppState {
             client,
             google: Mutex::new(GoogleState::default()),
+            attempts: ConnectionAttempts::default(),
         })
         .invoke_handler(tauri::generate_handler![
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -377,7 +416,10 @@ pub fn run() {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             update_commands::install_update,
             restore_google,
+            begin_google_connection,
+            cancel_google_connection,
             connect_google,
+            commit_google_connection,
             disconnect_google,
             list_owned_playlists,
             load_playlist,

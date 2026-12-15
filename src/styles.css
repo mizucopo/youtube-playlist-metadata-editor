@@ -143,6 +143,9 @@ legend {
 }
 
 .app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   /* Keep the layout within the window's normal resize limit, even when maximized. */
   max-width: 1440px;
   padding: 1.45rem clamp(1.25rem, 3.1vw, 3rem) 1.5rem;
@@ -574,6 +577,13 @@ summary {
 
 .footer {
   margin-top: 0.75rem;
+}
+
+.app-version {
+  margin-top: auto;
+  padding-top: 0.75rem;
+  text-align: right;
+  white-space: nowrap;
 }
 
 dialog {

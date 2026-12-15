@@ -425,6 +425,42 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_browser_authorization_releases_the_callback_listener() {
+        tauri::async_runtime::block_on(async {
+            let (opened, port) = tokio::sync::oneshot::channel();
+            let attempt = tokio::spawn(async move {
+                let credentials = Credentials {
+                    client_id: "client".into(),
+                    client_secret: "secret".into(),
+                };
+                authorize(&Client::new(), credentials, |url| {
+                    let url = Url::parse(url).unwrap();
+                    let (_, redirect) = url
+                        .query_pairs()
+                        .find(|(key, _)| key == "redirect_uri")
+                        .unwrap();
+                    opened
+                        .send(Url::parse(&redirect).unwrap().port().unwrap())
+                        .unwrap();
+                    Ok(())
+                })
+                .await
+            });
+            let address = ("127.0.0.1", port.await.unwrap());
+            assert!(TcpListener::bind(address).await.is_err());
+            attempt.abort();
+            assert!(attempt.await.is_err_and(|error| error.is_cancelled()));
+            timeout(Duration::from_secs(5), async {
+                while TcpListener::bind(address).await.is_err() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the browser callback listener remained open after cancellation");
+        });
+    }
+
+    #[test]
     fn callback_accepts_only_the_matching_state_and_routes_denial() {
         tauri::async_runtime::block_on(async {
             let (result, mut response) = mpsc::channel(1);
