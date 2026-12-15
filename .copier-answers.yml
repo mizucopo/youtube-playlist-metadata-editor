@@ -3,7 +3,7 @@ _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
 homebrew_tap_repository: mizucopo/homebrew-tap
-node_version: '24'
+node_version: '26'
 project_description: YouTubeのプレイリストを起点に動画・ライブのタイトルと概要欄を一括編集するデスクトップアプリ
 project_name: youtube-playlist-metadata-editor
 project_version: 0.1.0
