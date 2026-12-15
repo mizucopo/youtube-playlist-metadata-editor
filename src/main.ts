@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 
 import {
@@ -13,6 +14,7 @@ import {
 import { startUpdater } from "./lib/updater.js";
 
 type Channel = { id: string; title: string };
+type ConnectionAttempt = { id?: number };
 type Reauthorization = { status: "reauthorize"; message?: string | null };
 type GoogleConnection =
   | { status: "connected"; channel: Channel }
@@ -62,6 +64,7 @@ const drafts = new Map<string, Draft>();
 const occurrences = new Map<string, number[]>();
 const rowRefreshers: (() => void)[] = [];
 let channel: Channel | null = null;
+let connecting: ConnectionAttempt | null = null;
 let restoreStatus: "restoring" | "retry" | null = null;
 let playlistChoices: PlaylistChoices = { status: "idle" };
 let playlist: Playlist | null = null;
@@ -124,7 +127,13 @@ const credentialsDialog = query<HTMLDialogElement>("#credentials-dialog");
 const credentialsForm = query<HTMLFormElement>("#credentials-form");
 const credentialsFile = query<HTMLInputElement>("#credentials-file");
 const credentialsError = query("#credentials-error");
+const connectButton = query<HTMLButtonElement>("#connect-button");
 const confirmDialog = query<HTMLDialogElement>("#confirm-dialog");
+
+async function showAppVersion(): Promise<void> {
+  const version = await getVersion().catch(() => null);
+  if (version) query("#app-version").textContent = `バージョン ${version}`;
+}
 
 function displayNotice(message: string, error = false): void {
   notice.hidden = !message;
@@ -1006,14 +1015,35 @@ async function toggleAccount(): Promise<void> {
   }
 }
 
+function finishConnecting(): void {
+  connecting = null;
+  connectButton.textContent = "ブラウザーで認証";
+  connectButton.disabled = false;
+  credentialsFile.disabled = false;
+  markBusy(false);
+}
+
+function cancelAttempt(attemptId: number): void {
+  // Only an explicit commit can save credentials, even if this notification fails.
+  void invoke("cancel_google_connection", { attemptId }).catch(() => {});
+}
+
+function cancelConnection(): void {
+  if (!credentialsDialog.open) return;
+  const attempt = connecting;
+  if (attempt) finishConnecting();
+  credentialsForm.reset();
+  credentialsDialog.close();
+  if (attempt?.id !== undefined) cancelAttempt(attempt.id);
+}
+
 async function connect(): Promise<void> {
   const file = credentialsFile.files?.[0];
-  if (!file || busy) return;
+  if (!file || busy || !credentialsDialog.open) return;
+  const attempt: ConnectionAttempt = {};
+  connecting = attempt;
   markBusy(true);
-  const connectButton = query<HTMLButtonElement>("#connect-button");
-  const cancel = query<HTMLButtonElement>("#cancel-connect");
   connectButton.disabled = true;
-  cancel.disabled = true;
   credentialsFile.disabled = true;
   credentialsError.hidden = true;
   try {
@@ -1026,27 +1056,37 @@ async function connect(): Promise<void> {
     } catch {
       throw new Error("OAuth クライアント JSON を読み取れませんでした。");
     }
+    if (connecting !== attempt) return;
     if (typeof installed?.client_id !== "string" || typeof installed.client_secret !== "string") {
       throw new Error("デスクトップ アプリ用の OAuth クライアント JSON を選んでください。");
     }
     connectButton.textContent = "ブラウザーで認証中…";
-    channel = await invoke<Channel>("connect_google", {
+    const attemptId = await invoke<number>("begin_google_connection");
+    if (connecting !== attempt) {
+      cancelAttempt(attemptId);
+      return;
+    }
+    attempt.id = attemptId;
+    await invoke<void>("connect_google", {
+      attemptId,
       credentials: { client_id: installed.client_id, client_secret: installed.client_secret },
     });
+    if (connecting !== attempt) return;
+    // End the cancellable phase before starting the OS credential write.
+    credentialsDialog.close();
+    accountButton.textContent = "接続を保存中…";
+    channel = await invoke<Channel>("commit_google_connection", { attemptId });
     rememberGoogleConnection();
     credentialsForm.reset();
-    credentialsDialog.close();
     displayNotice(`${channel.title} に接続しました。`);
     void loadOwnedPlaylists();
   } catch (error) {
+    if (connecting !== attempt) return;
     credentialsError.textContent = errorMessage(error);
     credentialsError.hidden = false;
+    if (!credentialsDialog.open) credentialsDialog.showModal();
   } finally {
-    connectButton.textContent = "ブラウザーで認証";
-    connectButton.disabled = false;
-    cancel.disabled = false;
-    credentialsFile.disabled = false;
-    markBusy(false);
+    if (connecting === attempt) finishConnecting();
   }
 }
 
@@ -1054,9 +1094,12 @@ accountButton.addEventListener("click", () => void toggleAccount());
 accountRetry.addEventListener("click", () => {
   if (!busy && restoreStatus === "retry") void restoreGoogle();
 });
-query("#cancel-connect").addEventListener("click", () => credentialsDialog.close());
+query("#cancel-connect").addEventListener("click", cancelConnection);
 credentialsDialog.addEventListener("cancel", (event) => {
-  if (busy) event.preventDefault();
+  // Cancelling the native file picker also bubbles a cancel event.
+  if (event.target !== credentialsDialog) return;
+  event.preventDefault();
+  cancelConnection();
 });
 credentialsForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1104,4 +1147,5 @@ for (const dialog of [confirmDialog, credentialsDialog]) {
 }
 renderTemplate();
 renderPlaylistChoices();
+void showAppVersion();
 void restoreGoogle();
