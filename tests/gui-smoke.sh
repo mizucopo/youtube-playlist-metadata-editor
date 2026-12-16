@@ -28,7 +28,16 @@ case "$1" in
       done
     fi
     ;;
-  *-pc-windows-msvc) data=$(cygpath -u "$LOCALAPPDATA") ;;
+  *-pc-windows-msvc)
+    # Only relaunch against a disposable Windows profile. Local checks must
+    # leave the user's credential lock and WebView data alone.
+    if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+      pwsh -NoProfile -NonInteractive -File tests/gui-smoke-windows.ps1 "$2" "$identifier"
+      echo "$1 started with $identifier"
+      exit 0
+    fi
+    data=$(cygpath -u "$LOCALAPPDATA")
+    ;;
   *-unknown-linux-gnu) data=${XDG_DATA_HOME:-"$HOME/.local/share"} ;;
   *) echo "Unsupported target: $1" >&2; exit 1 ;;
 esac
