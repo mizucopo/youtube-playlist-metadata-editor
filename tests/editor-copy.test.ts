@@ -128,17 +128,14 @@ it("copies the full generated description and blocks copies with warnings or no 
   copy().click();
   expect(ipc).toHaveBeenCalledWith("copy_text", { text });
 
-  const field = document.querySelector<HTMLInputElement>('#template-rows input[type="text"]')!;
-  field.value = "見出しのない行";
+  const field = document.querySelector<HTMLTextAreaElement>("#template-header")!;
+  field.value = "あ".repeat(1667);
   field.dispatchEvent(new Event("input"));
-  expect(document.querySelector("#new-item .block-message")).not.toBeNull();
+  expect(document.querySelector("#new-item .block-message")?.textContent).toContain("5,000");
   expect(copy().disabled).toBe(true);
   copy().click();
-  for (const check of document.querySelectorAll<HTMLInputElement>(
-    '#template-rows input[type="checkbox"]',
-  )) {
-    check.click();
-  }
+  field.value = "";
+  field.dispatchEvent(new Event("input"));
   expect(document.querySelector("#new-item .original")?.textContent).toBe("（空欄）");
   expect(copy().disabled).toBe(true);
   copy().click();

@@ -6,11 +6,11 @@ import {
   generateDescription,
   mergeDescription,
   playlistLinks,
-  templateLinkDirections,
+  normalizeTemplate,
   videoLink,
   type Metadata,
   type PlaylistItem,
-  type TemplateRow,
+  type DescriptionTemplate,
 } from "./lib/editor.js";
 import { startUpdater } from "./lib/updater.js";
 
@@ -37,19 +37,24 @@ type Draft = {
   metadata: Metadata;
   descriptionSource: string;
   generatedDescription: string | null;
-  regenerationBlocked: boolean;
-  templateRevision: number | null;
+  stale: boolean;
   warnings: string[];
   conflict: Metadata | null;
   error: string | null;
   saved: boolean;
 };
 
-const defaultTemplate: TemplateRow[] = [
-  { text: "前の動画：{{前の動画}}", selected: true },
-  { text: "次の動画：{{次の動画}}", selected: true },
-];
-const template = defaultTemplate.map((row) => ({ ...row }));
+const defaultTemplate: DescriptionTemplate = {
+  header: "前の動画：{{PREV}}\n次の動画：{{NEXT}}",
+  footer: "",
+};
+const template = { ...defaultTemplate };
+const descriptionLimitMessage = "概要欄を UTF-8 で 5,000 バイト以内にしてください。";
+const encoder = new TextEncoder();
+function tooLong(text: string): boolean {
+  return text.length > 5000 || (text.length * 3 > 5000 && encoder.encode(text).length > 5000);
+}
+
 const finalVideoStoragePrefix = "final-video:";
 const savedGoogleConnectionKey = "saved-google-connection";
 const reauthorizationNotice =
@@ -70,7 +75,6 @@ let restoreStatus: "restoring" | "retry" | null = null;
 let playlistChoices: PlaylistChoices = { status: "idle" };
 let playlist: Playlist | null = null;
 let finalVideoId: string | null = null;
-let templateRevision = 0;
 let busy = false;
 
 function query<T extends HTMLElement>(selector: string): T {
@@ -99,22 +103,34 @@ function button(label: string, className: string, action: () => void): HTMLButto
 
 let clearCopyFeedback: (() => void) | undefined;
 
-function copyButton(target: "リンク" | "概要欄", text: string): HTMLButtonElement {
-  const label = target === "リンク" ? "動画リンクをコピー" : "概要欄をコピー";
-  const copy = button("", "copy-button", () => void copyText());
-  copy.setAttribute("aria-label", label);
-  copy.innerHTML = `
+function iconButton(label: string, icon: string, action: () => void) {
+  const element = button("", "icon-button", action);
+  element.setAttribute("aria-label", label);
+  element.innerHTML = `
     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      ${icon}
+    </svg>`;
+  const tooltip = node("span", "copy-tooltip", label);
+  element.append(tooltip);
+  return { element, tooltip };
+}
+
+function copyButton(target: "リンク" | "概要欄", text: string): HTMLButtonElement {
+  const label = target === "リンク" ? "動画リンクをコピー" : "概要欄をコピー";
+  const { element: copy, tooltip } = iconButton(
+    label,
+    `
       <g class="copy-icon">
         <rect x="3" y="8" width="13" height="13" rx="2" />
         <path d="M8 8V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-3" />
       </g>
       <path class="check-icon" d="m4 12 5 5L20 6" />
-    </svg>`;
-  const tooltip = node("span", "copy-tooltip", label);
+    `,
+    () => void copyText(),
+  );
+  copy.classList.add("copy-button");
   tooltip.setAttribute("role", "status");
-  copy.append(tooltip);
 
   async function copyText(): Promise<void> {
     clearCopyFeedback?.();
@@ -159,8 +175,6 @@ const playlistRetry = query<HTMLButtonElement>("#playlist-retry");
 const playlistSelection = query("#playlist-selection");
 const finalSelect = query<HTMLSelectElement>("#final-video");
 const templateSettings = query<HTMLFieldSetElement>("#template-settings");
-const templateRows = query("#template-rows");
-const addTemplate = query<HTMLButtonElement>("#add-template-row");
 const generateButton = query<HTMLButtonElement>("#generate-button");
 const applyAll = query<HTMLButtonElement>("#apply-all-button");
 const retry = query<HTMLButtonElement>("#retry-button");
@@ -200,13 +214,20 @@ function isReauthorizationError(error: unknown): error is Reauthorization {
   );
 }
 
-async function confirmAction(title: string, message: string, label: string): Promise<boolean> {
+async function confirmAction(
+  title: string,
+  message: string,
+  label: string,
+  details?: HTMLElement,
+): Promise<boolean> {
   if (confirmDialog.open) return false;
   query("#confirm-title").textContent = title;
   query("#confirm-message").textContent = message;
+  query("#confirm-details").replaceChildren(...(details ? [details] : []));
   const confirmButton = query<HTMLButtonElement>("#confirm-button");
   confirmButton.textContent = label;
   confirmDialog.showModal();
+  query<HTMLButtonElement>('#confirm-dialog [value="cancel"]').focus();
   refreshUpdater();
   return new Promise<boolean>((resolve) => {
     const listeners = new AbortController();
@@ -214,6 +235,7 @@ async function confirmAction(title: string, message: string, label: string): Pro
     const finish = (confirmed: boolean): void => {
       listeners.abort();
       confirmDialog.close();
+      query("#confirm-details").replaceChildren();
       resolve(confirmed);
     };
     confirmDialog.addEventListener(
@@ -242,16 +264,12 @@ function isChanged(draft: Draft): boolean {
   );
 }
 
-function isStale(draft: Draft): boolean {
-  return draft.templateRevision !== null && draft.templateRevision !== templateRevision;
-}
-
 function ready(draft: Draft): boolean {
   return (
     !draft.conflict &&
-    !draft.regenerationBlocked &&
+    !tooLong(draft.metadata.description) &&
     !draft.warnings.length &&
-    !isStale(draft) &&
+    !draft.stale &&
     isChanged(draft)
   );
 }
@@ -284,7 +302,7 @@ function refreshControls(): void {
   playlistPicker.disabled = busy || !channel;
   finalSelect.disabled = busy;
   templateSettings.disabled = busy || !channel || !playlist;
-  generateButton.disabled = !drafts.size;
+  generateButton.disabled = busy || !drafts.size;
   const pending = [...drafts.values()].filter(isChanged).length;
   const targets = eligible();
   const failed = targets.filter((draft) => draft.error).length;
@@ -306,16 +324,10 @@ function finalHint(): string {
   return "最終回は「次の動画」の行を省きます。";
 }
 
-function renderPlaylist(): void {
-  query("#playlist").hidden = !playlist;
-  query("#final-setting").hidden = !playlist;
-  rowRefreshers.length = 0;
-  itemList.replaceChildren();
-  batchResult.hidden = true;
+function renderPlaylistInfo(): void {
   finalSelect.replaceChildren(new Option("指定なし", ""));
   if (playlist) {
     const options = new Set<string>();
-    const fragment = document.createDocumentFragment();
     let liveCount = 0;
     let videoCount = 0;
     for (const [index, item] of playlist.items.entries()) {
@@ -329,7 +341,6 @@ function renderPlaylist(): void {
         );
         options.add(item.videoId);
       }
-      fragment.append(renderItem(item, index));
     }
     if (finalVideoId && !options.has(finalVideoId)) {
       finalSelect.add(new Option(`一覧にない動画（${finalVideoId}）`, finalVideoId));
@@ -337,12 +348,72 @@ function renderPlaylist(): void {
     finalSelect.value = finalVideoId ?? "";
     query("#video-count").textContent =
       `${playlist.items.length} 件 · 動画 ${videoCount} / ライブ ${liveCount}`;
+  }
+}
+
+function renderPlaylist(): void {
+  query("#playlist").hidden = !playlist;
+  query("#final-setting").hidden = !playlist;
+  rowRefreshers.length = 0;
+  itemList.replaceChildren();
+  batchResult.hidden = true;
+  renderPlaylistInfo();
+  if (playlist) {
+    const fragment = document.createDocumentFragment();
+    for (const [index, item] of playlist.items.entries()) fragment.append(renderItem(item, index));
     itemList.append(fragment);
     if (!playlist.items.length)
       itemList.append(node("p", "hint panel empty", "プレイリストは空です。"));
   }
   renderNewItem();
   refreshControls();
+}
+
+function videoActions(videoId: string, draft?: Draft): HTMLElement {
+  const group = node("div", "video-actions");
+  group.append(copyButton("リンク", videoLink(videoId)));
+  function openButton(studio: boolean) {
+    const { element } = iconButton(
+      studio ? "YouTube Studioで編集" : "動画を開く",
+      studio
+        ? '<path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M16 5l3 3M9 12l9-9a2.1 2.1 0 0 1 3 3l-9 9-4 1z"/>'
+        : '<path d="M6 4a1 1 0 0 1 1.5-.9l13 8a1 1 0 0 1 0 1.8l-13 8A1 1 0 0 1 6 20z"/>',
+      () => void open(),
+    );
+    async function open() {
+      element.disabled = true;
+      try {
+        await invoke("open_video", { videoId, studio });
+      } catch (error) {
+        displayNotice(errorMessage(error), true);
+      } finally {
+        element.disabled = false;
+      }
+    }
+    return element;
+  }
+  const documentButton = iconButton(
+    "この動画にテンプレートを反映",
+    '<path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h4"/>',
+    () => {
+      if (draft) void generate(draft);
+    },
+  ).element;
+  const refreshButton = iconButton(
+    "YouTubeから最新情報を取得",
+    '<path d="M21 3v6h-6M3 21v-6h6M21 9a9 9 0 0 0-16-2M3 15a9 9 0 0 0 16 2"/>',
+    () => {
+      if (draft) void refreshVideo(draft);
+    },
+  ).element;
+  function refresh() {
+    documentButton.disabled = busy || !draft || !!draft.conflict;
+    refreshButton.disabled = busy || !draft;
+  }
+  refresh();
+  rowRefreshers.push(refresh);
+  group.append(openButton(false), openButton(true), documentButton, refreshButton);
+  return group;
 }
 
 function itemCard(
@@ -358,13 +429,24 @@ function itemCard(
   const identity = node("div", "item-identity");
   const title = node("h3", "", item.metadata.title || "取得できない項目");
   identity.append(node("span", "position", String(index + 1).padStart(2, "0")));
-  if (item.live !== "unknown") {
-    identity.append(
-      node("span", item.live === "video" ? "chip" : "chip live", liveLabel[item.live]),
-    );
+  const live = node("span");
+  const privacy = node("span");
+  function refreshStatus() {
+    live.hidden = item.live === "unknown";
+    if (item.live !== "unknown") {
+      live.className = item.live === "video" ? "chip" : "chip live";
+      live.textContent = liveLabel[item.live];
+    }
+    privacy.className = `chip ${item.privacy}`;
+    privacy.textContent = privacyLabel[item.privacy];
   }
-  identity.append(title, node("span", `chip ${item.privacy}`, privacyLabel[item.privacy]));
-  if (item.videoId) identity.append(copyButton("リンク", videoLink(item.videoId)));
+  refreshStatus();
+  rowRefreshers.push(refreshStatus);
+  identity.append(live, title, privacy);
+  if (item.videoId) {
+    const draft = drafts.get(item.videoId);
+    identity.append(videoActions(item.videoId, draft?.index === index ? draft : undefined));
+  }
   const state = node("p", "item-state");
   state.setAttribute("aria-live", "polite");
   header.append(identity, state);
@@ -415,19 +497,9 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
   const draftDescriptionField = node("div", "description-field");
   draftDescriptionField.append(fieldLabel("概要欄", draftDescription), draftDescriptionBox);
   const actions = node("div", "item-actions");
-  const policy = node(
-    "span",
-    "hint",
-    item.privacy === "unlisted" ? "前後リンクの参照先から除外" : "",
-  );
+  const policy = node("span", "hint");
   const reset = button("下書きを戻す", "text-button", () => {
-    draft.metadata = { ...draft.item.metadata };
-    draft.descriptionSource = draft.metadata.description;
-    draft.generatedDescription = null;
-    draft.regenerationBlocked = false;
-    draft.templateRevision = null;
-    draft.warnings = [];
-    draft.error = null;
+    resetDraft(draft);
     refresh();
     refreshControls();
   });
@@ -467,6 +539,7 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
 
   function refresh(): void {
     if (!draft) return;
+    policy.textContent = item.privacy === "unlisted" ? "前後リンクの参照先から除外" : "";
     const { metadata } = draft.item;
     title.textContent = metadata.title;
     originalTitle.textContent = metadata.title;
@@ -492,7 +565,7 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
     }
     draftTitle.disabled = busy;
     draftDescription.disabled = busy;
-    reset.hidden = !isChanged(draft) && !draft.warnings.length && !isStale(draft);
+    reset.hidden = !isChanged(draft) && !draft.warnings.length && !draft.stale;
     reset.disabled = busy || !!draft.conflict;
     apply.disabled = busy || !ready(draft);
     renderBlock(block, draft);
@@ -538,7 +611,10 @@ function diffColumn(
 
 function renderBlock(block: HTMLElement, draft: Draft): void {
   block.replaceChildren();
-  block.classList.toggle("error", !!draft.conflict || !!draft.error);
+  block.classList.toggle(
+    "error",
+    !!draft.conflict || !!draft.error || tooLong(draft.metadata.description),
+  );
   if (draft.conflict) {
     const latest = draft.conflict;
     const conflict = node("details");
@@ -563,26 +639,10 @@ function renderBlock(block: HTMLElement, draft: Draft): void {
       accept,
       node("p", "hint", "最新の内容を左側に反映します。下書きを確認してから適用してください。"),
     );
-  } else if (draft.regenerationBlocked) {
-    const keep = button("手入力した下書きを使う", "secondary", () => {
-      draft.descriptionSource = draft.metadata.description;
-      draft.generatedDescription = null;
-      draft.regenerationBlocked = false;
-      draft.templateRevision = null;
-      draft.warnings = [];
-      refreshPlaylist();
-    });
-    keep.disabled = busy;
-    block.append(
-      node(
-        "p",
-        "",
-        "手入力とテンプレートが同じ行にあるため、概要欄を再作成できません。下書きを確認してください。",
-      ),
-      keep,
-    );
-  } else if (isStale(draft)) {
-    block.textContent = "テンプレート設定が変わりました。全件の下書きを再作成してください。";
+  } else if (tooLong(draft.metadata.description)) {
+    block.textContent = descriptionLimitMessage;
+  } else if (draft.stale) {
+    block.textContent = "テンプレートまたは前後リンクが変わりました。下書きを再作成してください。";
   } else if (draft.warnings.length) {
     const list = node("ul");
     for (const warning of draft.warnings) list.append(node("li", "", warning));
@@ -601,6 +661,7 @@ function renderBlock(block: HTMLElement, draft: Draft): void {
 function acceptLatest(draft: Draft, latest: Metadata): void {
   const previous = draft.item.metadata;
   if (draft.metadata.title === previous.title) draft.metadata.title = latest.title;
+  const regenerate = draft.generatedDescription !== null && !draft.stale;
   const manual = manualDescription(draft);
   const merged =
     manual === null ? null : mergeDescription(previous.description, latest.description, manual);
@@ -608,9 +669,8 @@ function acceptLatest(draft: Draft, latest: Metadata): void {
   draft.conflict = null;
   draft.error = null;
   draft.generatedDescription = null;
-  draft.regenerationBlocked = false;
   if (merged === null) {
-    draft.templateRevision = null;
+    draft.stale = false;
     draft.descriptionSource = draft.metadata.description;
     draft.warnings = [
       "概要欄の同じ箇所に変更があります。左側の最新内容と下書きの差分を確認してください。",
@@ -619,8 +679,9 @@ function acceptLatest(draft: Draft, latest: Metadata): void {
   }
   draft.descriptionSource = merged;
   draft.metadata.description = merged;
-  if (playlist && draft.templateRevision !== null && !isStale(draft)) {
-    generateDraftDescription(playlist.items, draft);
+  if (playlist && regenerate) {
+    const result = preview(playlist.items, draft, merged);
+    setGenerated(draft, result);
   }
 }
 
@@ -632,6 +693,7 @@ function renderNewItem(): void {
     template,
     playlistLinks(playlist.items, playlist.items.length, null),
   );
+  if (tooLong(result.description)) result.warnings.push(descriptionLimitMessage);
   const card = node("article", "item new-item");
   const header = node("header", "item-header");
   const identity = node("div", "item-identity");
@@ -654,90 +716,85 @@ function renderNewItem(): void {
 }
 
 function templatesChanged(): void {
-  templateRevision++;
+  for (const draft of drafts.values()) {
+    if (draft.generatedDescription !== null) draft.stale = true;
+  }
   query("#final-hint").textContent = finalHint();
   renderNewItem();
   refreshPlaylist();
 }
 
-function renderTemplate(): void {
-  templateRows.replaceChildren();
-  for (const [index, entry] of template.entries()) {
-    const row = node("div", "template-row");
-    const check = node("input");
-    check.type = "checkbox";
-    check.checked = entry.selected;
-    check.setAttribute("aria-label", `${index + 1} 行目を更新対象にする`);
-    const field = node("input");
-    field.type = "text";
-    field.setAttribute("aria-label", `テンプレートの ${index + 1} 行目`);
-    field.placeholder = "見出し：内容";
-    field.value = entry.text;
-    check.addEventListener("change", () => {
-      entry.selected = check.checked;
-      templatesChanged();
-    });
-    field.addEventListener("input", () => {
-      entry.text = field.value;
-      templatesChanged();
-    });
-    const remove = button("削除", "text-button", () => {
-      template.splice(index, 1);
-      renderTemplate();
-      templatesChanged();
-    });
-    remove.setAttribute("aria-label", `テンプレートの ${index + 1} 行目を削除`);
-    row.append(check, field, remove);
-    templateRows.append(row);
-  }
+function bindTemplate(key: keyof DescriptionTemplate): void {
+  const field = query<HTMLTextAreaElement>(`#template-${key}`);
+  field.value = template[key];
+  field.addEventListener("input", () => {
+    const normalized = normalizeTemplate(field.value);
+    if (field.value !== normalized) {
+      const cursor = normalizeTemplate(field.value.slice(0, field.selectionStart)).length;
+      field.value = normalized;
+      field.setSelectionRange(cursor, cursor);
+    }
+    template[key] = normalized;
+    templatesChanged();
+  });
 }
 
-function generate(): void {
-  if (!playlist) return;
-  for (const draft of drafts.values()) {
-    if (draft.conflict) continue;
-    generateDraftDescription(playlist.items, draft);
-  }
-  refreshPlaylist();
-  displayNotice("下書きを作成しました。");
-}
-
-function generateDraftDescription(items: PlaylistItem[], draft: Draft): void {
-  const source = manualDescription(draft);
-  if (source === null) {
-    draft.regenerationBlocked = true;
-    return;
-  }
+function preview(items: PlaylistItem[], draft: Draft, source = draft.item.metadata.description) {
   const links = playlistLinks(items, draft.index, finalVideoId);
-  let previousVaries = false;
-  let nextVaries = false;
+  const ambiguous = { previous: false, next: false };
   for (const index of occurrences.get(draft.videoId) ?? []) {
     if (index === draft.index) continue;
     const other = playlistLinks(items, index, finalVideoId);
-    previousVaries ||= other.previous !== links.previous;
-    nextVaries ||= other.next !== links.next;
+    ambiguous.previous ||= other.previous !== links.previous;
+    ambiguous.next ||= other.next !== links.next;
   }
-  let ambiguous = false;
-  const rows = template.map((row) => {
-    const { previous, next } = templateLinkDirections(row.text);
-    if (row.selected && ((previous && previousVaries) || (next && nextVaries))) {
-      ambiguous = true;
-      return { ...row, selected: false };
-    }
-    return row;
-  });
-  const result = generateDescription(source, rows, links);
-  draft.descriptionSource = source;
+  return { source, ...generateDescription(source, template, links, ambiguous) };
+}
+
+function setGenerated(draft: Draft, result: ReturnType<typeof preview>): void {
+  draft.descriptionSource = result.source;
   draft.metadata.description = result.description;
   draft.generatedDescription = result.description;
-  draft.regenerationBlocked = false;
-  draft.templateRevision = templateRevision;
+  draft.stale = false;
   draft.warnings = result.warnings;
-  if (ambiguous) {
-    draft.warnings.push("同じ動画が複数の位置にあるため、前後リンクは手動で確認してください。");
-  }
   draft.saved = false;
   draft.error = null;
+}
+
+async function generate(single?: Draft): Promise<void> {
+  if (busy || !playlist || confirmDialog.open) return;
+  const plans = [];
+  let overwritten = 0;
+  for (const draft of single ? [single] : drafts.values()) {
+    if (draft.conflict) continue;
+    const result = preview(playlist.items, draft);
+    const current = draft.metadata.description;
+    const manual =
+      current !== (draft.generatedDescription ?? draft.item.metadata.description) ||
+      (draft.generatedDescription !== null &&
+        draft.descriptionSource !== draft.item.metadata.description);
+    if (manual && current !== result.description) overwritten++;
+    plans.push({ draft, result });
+  }
+  if (overwritten) {
+    const confirmed = single
+      ? await confirmAction(
+          "概要欄の下書きを上書きしますか？",
+          "この動画の概要欄に手動の変更があります。テンプレートを反映すると、その変更は置き換わります。",
+          "テンプレートを反映",
+        )
+      : await confirmAction(
+          "下書きを上書きしますか？",
+          `手動で編集した下書きが ${overwritten} 件あります。作り直すと、その編集内容は失われます。`,
+          "上書きして作成",
+        );
+    if (!confirmed) return;
+  }
+  for (const { draft, result } of plans) setGenerated(draft, result);
+  refreshPlaylist();
+  displayNotice(
+    single ? "この動画の概要欄にテンプレートを反映しました。" : "下書きを作成しました。",
+  );
 }
 
 function manualDescription(draft: Draft): string | null {
@@ -749,6 +806,115 @@ function manualDescription(draft: Draft): string | null {
   );
 }
 
+function resetDraft(draft: Draft): void {
+  draft.metadata = { ...draft.item.metadata };
+  draft.descriptionSource = draft.metadata.description;
+  draft.generatedDescription = null;
+  draft.stale = false;
+  draft.warnings = [];
+  draft.conflict = null;
+  draft.error = null;
+  draft.saved = false;
+}
+
+async function refreshVideo(draft: Draft): Promise<void> {
+  if (busy || !playlist || confirmDialog.open) return;
+  markBusy(true);
+  try {
+    const latest = await invoke<Pick<PlaylistItem, "metadata" | "privacy" | "live">>(
+      "refresh_video",
+      { videoId: draft.videoId },
+    );
+    if (
+      (["title", "description"] as const).some(
+        (key) =>
+          draft.metadata[key] !== draft.item.metadata[key] &&
+          draft.metadata[key] !== latest.metadata[key],
+      ) &&
+      !(await confirmAction(
+        "下書きを置き換えますか？",
+        "この動画の未適用の下書きを YouTube の最新内容に置き換えます。",
+        "置き換えて更新",
+      ))
+    )
+      return;
+
+    const statusChanged = draft.item.privacy !== latest.privacy || draft.item.live !== latest.live;
+    for (const index of occurrences.get(draft.videoId) ?? []) {
+      const item = playlist.items[index];
+      if (item) Object.assign(item, latest);
+    }
+    resetDraft(draft);
+    if (statusChanged) {
+      // A newly private or upcoming video must not remain an automatic link target.
+      for (const other of drafts.values()) {
+        if (other.generatedDescription === null || other.stale) continue;
+        const result = preview(playlist.items, other, other.descriptionSource);
+        if (other.generatedDescription !== result.description) other.stale = true;
+      }
+    }
+    renderPlaylistInfo();
+    renderNewItem();
+    displayNotice("この動画の最新情報を取得しました。");
+  } catch (error) {
+    if (isReauthorizationError(error)) showReauthorization(error);
+    else displayNotice(errorMessage(error), true);
+  } finally {
+    markBusy(false);
+  }
+}
+
+function conflictTable(draft: Draft, expected: Metadata, latest: Metadata): HTMLElement {
+  const table = node("table");
+  const heading = table.createTHead().insertRow();
+  heading.append(node("th", "", "YouTubeの最新内容"), node("th", "", "このアプリの下書き"));
+  const body = table.createTBody();
+  for (const key of ["title", "description"] as const) {
+    const original = draft.item.metadata[key];
+    const edited = original !== draft.metadata[key];
+    if (!edited && latest[key] === original && latest[key] === expected[key]) continue;
+    const title = key === "title" ? "タイトル" : "概要欄";
+    const label = node("th", "", edited ? title : title + "（未編集のため最新内容を維持）");
+    label.colSpan = 2;
+    body.insertRow().append(label);
+    const row = body.insertRow();
+    row.insertCell().textContent = latest[key] || "（空欄）";
+    row.insertCell().textContent = draft.metadata[key] || "（空欄）";
+  }
+  return table;
+}
+
+async function applyIndividual(draft: Draft): Promise<ApplyResult | null> {
+  const original = draft.item.metadata;
+  let expected = original;
+  // Keep the original edit mask even when a second Studio edit needs another confirmation.
+  for (;;) {
+    const result = await invoke<ApplyResult>("apply_video", {
+      videoId: draft.videoId,
+      individual: true,
+      expected,
+      draft: {
+        title: draft.metadata.title === original.title ? expected.title : draft.metadata.title,
+        description:
+          draft.metadata.description === original.description
+            ? expected.description
+            : draft.metadata.description,
+      },
+    });
+    if (result.kind === "saved") return result;
+    if (
+      !(await confirmAction(
+        "YouTube側で変更があります",
+        "このアプリで編集した項目だけを下書きで上書きしますか？",
+        "上書きして適用",
+        conflictTable(draft, expected, result.metadata),
+      ))
+    )
+      return null;
+    expected = result.metadata;
+  }
+}
+
 async function save(targets: Draft[], batch: boolean): Promise<void> {
   if (busy || !targets.length) return;
   markBusy(true);
@@ -757,21 +923,20 @@ async function save(targets: Draft[], batch: boolean): Promise<void> {
   try {
     for (const draft of targets) {
       try {
-        const result = await invoke<ApplyResult>("apply_video", {
-          videoId: draft.videoId,
-          expected: draft.item.metadata,
-          draft: draft.metadata,
-        });
+        const result = batch
+          ? await invoke<ApplyResult>("apply_video", {
+              videoId: draft.videoId,
+              expected: draft.item.metadata,
+              draft: draft.metadata,
+            })
+          : await applyIndividual(draft);
+        if (!result) return;
         if (result.kind === "conflict") {
           draft.conflict = result.metadata;
           tally.conflict++;
         } else {
           draft.item.metadata = { ...result.metadata };
-          draft.metadata = { ...result.metadata };
-          draft.descriptionSource = result.metadata.description;
-          draft.generatedDescription = null;
-          draft.regenerationBlocked = false;
-          draft.templateRevision = null;
+          resetDraft(draft);
           draft.saved = true;
           tally.saved++;
         }
@@ -836,8 +1001,7 @@ function setPlaylist(result: Playlist | null): void {
         metadata: { ...item.metadata },
         descriptionSource: item.metadata.description,
         generatedDescription: null,
-        regenerationBlocked: false,
-        templateRevision: null,
+        stale: false,
         warnings: [],
         conflict: null,
         error: null,
@@ -1148,12 +1312,8 @@ credentialsForm.addEventListener("submit", (event) => {
 });
 playlistSearch.addEventListener("input", renderPlaylistChoices);
 playlistRetry.addEventListener("click", () => void loadOwnedPlaylists());
-addTemplate.addEventListener("click", () => {
-  template.push({ text: "", selected: true });
-  renderTemplate();
-  templatesChanged();
-  templateRows.lastElementChild?.querySelector<HTMLInputElement>('input[type="text"]')?.focus();
-});
+bindTemplate("header");
+bindTemplate("footer");
 finalSelect.addEventListener("change", () => {
   if (!playlist) return;
   finalVideoId = finalSelect.value || null;
@@ -1166,7 +1326,7 @@ finalSelect.addEventListener("change", () => {
   }
   templatesChanged();
 });
-generateButton.addEventListener("click", generate);
+generateButton.addEventListener("click", () => void generate());
 applyAll.addEventListener("click", () => void saveBatch(false));
 retry.addEventListener("click", () => void saveBatch(true));
 const refreshUpdater = startUpdater(
@@ -1176,17 +1336,12 @@ const refreshUpdater = startUpdater(
     credentialsDialog.open ||
     confirmDialog.open ||
     [...drafts.values()].some((draft) => isChanged(draft) || draft.conflict !== null) ||
-    // Template rows are local to this editing session, even after applying video changes.
-    template.length !== defaultTemplate.length ||
-    template.some(
-      ({ text, selected }, i) =>
-        text !== defaultTemplate[i]?.text || selected !== defaultTemplate[i]?.selected,
-    ),
+    template.header !== defaultTemplate.header ||
+    template.footer !== defaultTemplate.footer,
 );
 for (const dialog of [confirmDialog, credentialsDialog]) {
   dialog.addEventListener("close", refreshUpdater);
 }
-renderTemplate();
 renderPlaylistChoices();
 void showAppVersion();
 void restoreGoogle();

@@ -44,12 +44,18 @@
 
         <fieldset id="template-settings" class="settings-column" disabled>
           <legend>概要欄テンプレート</legend>
-          <div id="template-rows" class="template-rows"></div>
+          <div class="template-variables hint">
+            <strong>ヘッダー・フッター共通の変数</strong>
+            <span><code>{{PREV}}</code> 前の動画のURL</span>
+            <span><code>{{NEXT}}</code> 次の動画のURL</span>
+          </div>
+          <label for="template-header">ヘッダー</label>
+          <textarea id="template-header" rows="3" placeholder="例：シリーズの紹介"></textarea>
+          <label for="template-footer">フッター</label>
+          <textarea id="template-footer" rows="3" placeholder="例：配信に関する注意事項"></textarea>
           <div class="template-actions">
-            <button id="add-template-row" class="text-button" type="button">＋ 行を追加</button>
             <button id="generate-button" class="secondary" type="button">全件の下書きを作成</button>
           </div>
-          <p class="hint">選んだ行を更新します。元にない共通行は概要欄の末尾に追加します。</p>
         </fieldset>
       </section>
 
@@ -107,6 +113,7 @@
       <form method="dialog">
         <h2 id="confirm-title"></h2>
         <p id="confirm-message"></p>
+        <div id="confirm-details"></div>
         <div class="dialog-actions">
           <button class="secondary" value="cancel" autofocus>キャンセル</button>
           <button id="confirm-button" value="confirm"></button>

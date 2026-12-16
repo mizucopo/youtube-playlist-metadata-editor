@@ -35,6 +35,13 @@ pub(crate) struct PlaylistChoice {
 }
 
 #[derive(Serialize)]
+pub(crate) struct VideoDetails {
+    metadata: Metadata,
+    privacy: Privacy,
+    live: BroadcastState,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PlaylistItem {
     entry_id: String,
@@ -420,13 +427,28 @@ impl<'a> YouTube<'a> {
         Ok(Some(response.items))
     }
 
-    async fn read_video(&self, video_id: &str) -> Result<VideoResource, ApiError> {
-        self.read_video_details("snippet,status", video_id)
+    async fn read_video(&self, video_id: &str, parts: &str) -> Result<VideoResource, ApiError> {
+        validate_video_id(video_id).map_err(ApiError::new)?;
+        self.read_video_details(parts, video_id)
             .await?
             .unwrap_or_default()
             .into_iter()
             .find(|video| video.id == video_id)
             .ok_or_else(|| ApiError::new(UNAVAILABLE_VIDEO))
+    }
+
+    async fn refresh_video(
+        &self,
+        channel_id: &str,
+        video_id: &str,
+    ) -> Result<VideoDetails, ApiError> {
+        let video = self.read_video(video_id, VIDEOS_PARTS).await?;
+        let snippet = owned_snippet(&video, channel_id)?;
+        Ok(VideoDetails {
+            metadata: snippet.metadata.clone(),
+            privacy: video.status.privacy_status,
+            live: video.live(snippet),
+        })
     }
 
     async fn update_video(
@@ -435,16 +457,18 @@ impl<'a> YouTube<'a> {
         video_id: &str,
         expected: &Metadata,
         draft: &Metadata,
+        individual: bool,
     ) -> Result<ApplyResult, ApiError> {
-        let current = self.read_video(video_id).await?;
+        let current = self.read_video(video_id, "snippet,status").await?;
         let snippet = owned_snippet(&current, channel_id)?;
-        if &snippet.metadata == draft {
-            return Ok(ApplyResult::Saved {
+        // Only batch retries may silently accept a change that already matches the draft.
+        if &snippet.metadata != expected && (individual || &snippet.metadata != draft) {
+            return Ok(ApplyResult::Conflict {
                 metadata: snippet.metadata.clone(),
             });
         }
-        if &snippet.metadata != expected {
-            return Ok(ApplyResult::Conflict {
+        if &snippet.metadata == draft {
+            return Ok(ApplyResult::Saved {
                 metadata: snippet.metadata.clone(),
             });
         }
@@ -485,9 +509,9 @@ impl<'a> YouTube<'a> {
             .send()
             .await?;
         if response.status() == StatusCode::PRECONDITION_FAILED {
-            let latest = self.read_video(video_id).await?;
+            let latest = self.read_video(video_id, "snippet,status").await?;
             let metadata = owned_snippet(&latest, channel_id)?.metadata.clone();
-            return Ok(if &metadata == draft {
+            return Ok(if !individual && &metadata == draft {
                 ApplyResult::Saved { metadata }
             } else {
                 ApplyResult::Conflict { metadata }
@@ -534,6 +558,23 @@ fn valid_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn validate_video_id(video_id: &str) -> Result<(), &'static str> {
+    if valid_id(video_id) {
+        Ok(())
+    } else {
+        Err("無効な動画 ID です。")
+    }
+}
+
+pub(crate) fn video_url(video_id: &str, studio: bool) -> Result<String, &'static str> {
+    validate_video_id(video_id)?;
+    Ok(if studio {
+        format!("https://studio.youtube.com/video/{video_id}/edit")
+    } else {
+        format!("https://www.youtube.com/watch?v={video_id}")
+    })
 }
 
 #[derive(Deserialize)]
@@ -654,6 +695,17 @@ pub(crate) async fn playlist(
         .await
 }
 
+pub(crate) async fn refresh(
+    client: &Client,
+    access_token: &str,
+    channel_id: &str,
+    video_id: &str,
+) -> Result<VideoDetails, ApiError> {
+    YouTube::new(client, access_token)
+        .refresh_video(channel_id, video_id)
+        .await
+}
+
 pub(crate) async fn apply(
     client: &Client,
     access_token: &str,
@@ -661,12 +713,10 @@ pub(crate) async fn apply(
     video_id: &str,
     expected: &Metadata,
     draft: &Metadata,
+    individual: bool,
 ) -> Result<ApplyResult, ApiError> {
-    if !valid_id(video_id) {
-        return Err(ApiError::new("無効な動画 ID です。"));
-    }
     YouTube::new(client, access_token)
-        .update_video(channel_id, video_id, expected, draft)
+        .update_video(channel_id, video_id, expected, draft, individual)
         .await
 }
 
@@ -959,6 +1009,57 @@ mod tests {
     }
 
     #[test]
+    fn video_urls_only_open_watch_or_studio_for_one_id() {
+        assert_eq!(
+            video_url("a_b-c", false).unwrap(),
+            "https://www.youtube.com/watch?v=a_b-c"
+        );
+        assert_eq!(
+            video_url("d_e-f", true).unwrap(),
+            "https://studio.youtube.com/video/d_e-f/edit"
+        );
+        for invalid in ["", "..", "a,b", "a&list=b", "a/edit", "https://example.com"] {
+            assert!(video_url(invalid, false).is_err());
+            assert!(video_url(invalid, true).is_err());
+        }
+    }
+
+    #[test]
+    fn refresh_reads_only_the_requested_owned_video_with_live_details() {
+        let mut latest = video("abc", "mine", "最新", "本文");
+        latest["status"]["privacyStatus"] = json!("unlisted");
+        latest["liveStreamingDetails"] = json!({"actualEndTime": "2025-01-01T00:30:00Z"});
+        let requests = with_mock_api(
+            vec![
+                (200, json!({"items": [latest]})),
+                (200, json!({"items": [video("abc", "other", "", "")]})),
+                (200, json!({"items": [video("xyz", "mine", "", "")]})),
+                (503, json!({})),
+            ],
+            |api| {
+                tauri::async_runtime::block_on(async {
+                    let result = api.refresh_video("mine", "abc").await.unwrap();
+                    assert_eq!(result.metadata, metadata("最新", "本文"));
+                    assert_eq!(result.privacy, Privacy::Unlisted);
+                    assert_eq!(result.live, BroadcastState::Ended);
+                    for _ in 0..3 {
+                        assert!(api.refresh_video("mine", "abc").await.is_err());
+                    }
+                });
+            },
+        );
+        for request in requests {
+            assert_eq!(request.method, "GET");
+            assert_eq!(request.url.path(), "/videos");
+            assert_eq!(query(&request, "id"), "abc");
+            assert_eq!(
+                query(&request, "part"),
+                "snippet,status,liveStreamingDetails"
+            );
+        }
+    }
+
+    #[test]
     fn update_sends_only_snippet_and_preserves_current_non_target_fields() {
         let expected = metadata("Old", "00:00 Start");
         let draft = metadata("Updated", "");
@@ -972,7 +1073,7 @@ mod tests {
             ],
             |api| {
                 let result = tauri::async_runtime::block_on(
-                    api.update_video("mine", "abc", &expected, &draft),
+                    api.update_video("mine", "abc", &expected, &draft, false),
                 )
                 .unwrap();
                 assert_eq!(
@@ -1022,7 +1123,7 @@ mod tests {
             |api| {
                 tauri::async_runtime::block_on(async {
                     let stale = api
-                        .update_video("mine", "abc", &expected, &draft)
+                        .update_video("mine", "abc", &expected, &draft, false)
                         .await
                         .unwrap();
                     assert_eq!(
@@ -1032,7 +1133,7 @@ mod tests {
                         }
                     );
                     let retry = api
-                        .update_video("mine", "abc", &expected, &draft)
+                        .update_video("mine", "abc", &expected, &draft, false)
                         .await
                         .unwrap();
                     assert_eq!(
@@ -1042,7 +1143,7 @@ mod tests {
                         }
                     );
                     let foreign = api
-                        .update_video("mine", "abc", &expected, &draft)
+                        .update_video("mine", "abc", &expected, &draft, false)
                         .await
                         .unwrap_err();
                     assert_eq!(foreign.message(), FOREIGN_VIDEO);
@@ -1050,6 +1151,50 @@ mod tests {
             },
         );
         assert!(requests.iter().all(|request| request.method == "GET"));
+    }
+
+    #[test]
+    fn individual_apply_requires_reconfirmation_even_if_new_metadata_matches_the_draft() {
+        let expected = metadata("Old", "");
+        let draft = metadata("Draft", "");
+        let current = json!({"items": [video("abc", "mine", "Draft", "")]});
+        let requests = with_mock_api(
+            vec![
+                (200, current.clone()),
+                (200, json!({"items": [video("abc", "mine", "Old", "")]})),
+                (412, json!({})),
+                (200, current),
+                (503, json!({})),
+            ],
+            |api| {
+                tauri::async_runtime::block_on(async {
+                    for _ in 0..2 {
+                        let result = api
+                            .update_video("mine", "abc", &expected, &draft, true)
+                            .await
+                            .unwrap();
+                        assert_eq!(
+                            result,
+                            ApplyResult::Conflict {
+                                metadata: draft.clone()
+                            }
+                        );
+                    }
+                    assert!(
+                        api.update_video("mine", "abc", &expected, &draft, true)
+                            .await
+                            .is_err()
+                    );
+                });
+            },
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request.method.as_str())
+                .collect::<Vec<_>>(),
+            ["GET", "GET", "PUT", "GET", "GET"]
+        );
     }
 
     #[test]
@@ -1074,7 +1219,7 @@ mod tests {
             ],
             |api| {
                 let result = tauri::async_runtime::block_on(
-                    api.update_video("mine", "abc", &expected, &draft),
+                    api.update_video("mine", "abc", &expected, &draft, false),
                 )
                 .unwrap();
                 assert_eq!(result, ApplyResult::Conflict { metadata: latest });

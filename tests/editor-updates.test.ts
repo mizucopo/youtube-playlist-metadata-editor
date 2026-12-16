@@ -68,7 +68,8 @@ it("waits for playlist loading and protects unapplied edits and session template
   for (const selector of [
     "#draft-title-0",
     "#draft-description-0",
-    '#template-rows input[type="text"]',
+    "#template-header",
+    "#template-footer",
   ]) {
     const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
     const original = field.value;

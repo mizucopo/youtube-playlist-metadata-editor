@@ -9,7 +9,7 @@ export type PlaylistItem = {
   unavailableReason: string | null;
 };
 
-export type TemplateRow = { text: string; selected: boolean };
+export type DescriptionTemplate = { header: string; footer: string };
 
 type PlaylistLinks = { previous: string | null; next: string | null; final: boolean };
 
@@ -54,21 +54,130 @@ export function playlistLinks(
   return { previous, next, final };
 }
 
-type DescriptionLine = { text: string; ending: string; removed?: true };
-type TemplateRule = { heading: string; replacement: string | null };
-
-const PREVIOUS_HEADING = "前の動画";
-const NEXT_HEADING = "次の動画";
-const PREVIOUS_TOKEN = "{{前の動画}}";
-const NEXT_TOKEN = "{{次の動画}}";
+const PREVIOUS_TOKEN = "{{PREV}}";
+const NEXT_TOKEN = "{{NEXT}}";
 const UNPUBLISHED = "********";
 
-export function templateLinkDirections(text: string): { previous: boolean; next: boolean } {
-  const heading = lineHeading(text);
+export function normalizeTemplate(text: string): string {
+  return text.replaceAll("{{前の動画}}", PREVIOUS_TOKEN).replaceAll("{{次の動画}}", NEXT_TOKEN);
+}
+
+type DescriptionLine = { text: string; ending: string };
+
+function descriptionLines(text: string): DescriptionLine[] {
+  if (!text) return [];
+  // Keep the final empty line and each original line break, including mixed CRLF/LF input.
+  const parts = text.split(/(\r\n|\r|\n)/u);
+  const lines: DescriptionLine[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    lines.push({ text: parts[i] ?? "", ending: parts[i + 1] ?? "" });
+  }
+  return lines;
+}
+
+// Reuse complete blocks at their respective boundaries. Never match a partial line.
+function matchBlocks(
+  source: DescriptionLine[],
+  header: DescriptionLine[],
+  footer: DescriptionLine[],
+) {
+  const hasHeader = header.every((line, index) => source[index]?.text === line.text);
+  const start = hasHeader ? header.length : 0;
+  const end = source.length - footer.length;
+  const hasFooter =
+    end >= start && footer.every((line, index) => source[end + index]?.text === line.text);
   return {
-    previous: heading === PREVIOUS_HEADING || text.includes(PREVIOUS_TOKEN),
-    next: heading === NEXT_HEADING || text.includes(NEXT_TOKEN),
+    header: hasHeader ? source.slice(0, start) : header,
+    body: source.slice(start, hasFooter ? end : source.length),
+    footer: hasFooter ? source.slice(end) : footer,
   };
+}
+
+function linkValue(line: DescriptionLine, heading: string): string | undefined {
+  const match = /^(前の動画|次の動画)\s*[:：]\s*(\S+)$/u.exec(line.text.trim());
+  return match?.[1] === heading ? match[2] : undefined;
+}
+
+const existingLink = /^(?:https:\/\/youtu\.be\/[\w-]+|\*{8})$/u;
+
+export function generateDescription(
+  description: string,
+  template: DescriptionTemplate,
+  links: PlaylistLinks,
+  ambiguous = { previous: false, next: false },
+): { description: string; warnings: string[] } {
+  const warnings: string[] = [];
+  const source = descriptionLines(description);
+  const header = descriptionLines(normalizeTemplate(template.header));
+  const footer = descriptionLines(normalizeTemplate(template.footer));
+  const fields = [...header, ...footer];
+  const omitted = new Set<DescriptionLine>();
+  const managed = new Set<DescriptionLine>();
+  const previous = ambiguous.previous || links.previous === null ? "" : videoLink(links.previous);
+  const next =
+    ambiguous.next || links.final ? "" : links.next === null ? UNPUBLISHED : videoLink(links.next);
+  const directions = [
+    { heading: "前の動画", token: PREVIOUS_TOKEN, url: previous, varies: ambiguous.previous },
+    { heading: "次の動画", token: NEXT_TOKEN, url: next, varies: ambiguous.next },
+  ];
+
+  // Identify link-only lines before substitution, when all the user's prose is still present.
+  const rules = directions.map(({ heading, token, url, varies }) => {
+    const dedicated = fields.filter((line) => linkValue(line, heading) === token);
+    if (!url) {
+      for (const line of dedicated) omitted.add(line);
+      for (const line of fields) if (line.text.trim() === token) omitted.add(line);
+    }
+    return { heading, dedicated, url, varies };
+  });
+  if (
+    directions.some(
+      ({ varies, token }) => varies && fields.some((line) => line.text.includes(token)),
+    )
+  ) {
+    warnings.push("同じ動画が複数の位置にあるため、前後リンクは手動で確認してください。");
+  }
+  for (const line of fields) {
+    line.text = line.text.replaceAll(PREVIOUS_TOKEN, previous).replaceAll(NEXT_TOKEN, next);
+  }
+
+  const keep = (line: DescriptionLine) => !omitted.has(line);
+  const blocks = () => matchBlocks(source.filter(keep), header.filter(keep), footer.filter(keep));
+  const initial = blocks();
+  const body = new Set(initial.body);
+  const additions = new Set([...initial.header, ...initial.footer]);
+  for (const { heading, dedicated, url, varies } of rules) {
+    if (!dedicated.length || varies) continue;
+    const matches = source.flatMap((line) => {
+      const value = linkValue(line, heading);
+      return value && existingLink.test(value) ? [{ line, value }] : [];
+    });
+    // Repeated links inside exact template blocks are intentional. Never guess among others.
+    if (!matches.some(({ line }) => body.has(line))) continue;
+    if (matches.length > 1) {
+      warnings.push(`概要欄に「${heading}」の候補が複数あります。該当行を確認してください。`);
+      for (const line of dedicated) if (additions.has(line)) omitted.add(line);
+    } else if (matches[0]) {
+      const { line, value } = matches[0];
+      if (!url) omitted.add(line);
+      else {
+        managed.add(line);
+        line.text = line.text.replace(value, url);
+      }
+    }
+  }
+
+  const result = blocks();
+  const lines = [
+    ...result.header,
+    ...result.body.filter((line) => !managed.has(line)),
+    ...result.footer,
+  ];
+  const ending = source[0]?.ending || "\n";
+  const text = lines
+    .map((line, index) => line.text + (index === lines.length - 1 ? "" : line.ending || ending))
+    .join("");
+  return { description: text, warnings };
 }
 
 function lineHeading(line: string): string | undefined {
@@ -80,114 +189,12 @@ function lineHeading(line: string): string | undefined {
   return separator < 0 ? undefined : text.slice(0, separator).trimEnd() || undefined;
 }
 
-function descriptionLines(description: string): DescriptionLine[] {
-  const lines: DescriptionLine[] = [];
-  for (const match of description.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/gu)) {
-    if (match[0] !== "") {
-      lines.push({ text: match[1] ?? "", ending: match[2] ?? "" });
-    }
-  }
-  return lines;
-}
-
-function templateRules(
-  template: TemplateRow[],
-  links: PlaylistLinks,
-  warnings: string[],
-): TemplateRule[] {
-  const rules: TemplateRule[] = [];
-  for (const row of template) {
-    if (!row.selected || row.text.trim() === "") {
-      continue;
-    }
-    const heading = lineHeading(row.text);
-    if (heading === undefined || /[\r\n]/u.test(row.text)) {
-      warnings.push(`「${row.text}」は「見出し：内容」の形式で1行に入力してください。`);
-      continue;
-    }
-    const { previous, next } = templateLinkDirections(row.text);
-    const omit = (previous && links.previous === null) || (next && links.final);
-    const replacement = omit
-      ? null
-      : row.text
-          .replaceAll(PREVIOUS_TOKEN, links.previous === null ? "" : videoLink(links.previous))
-          .replaceAll(NEXT_TOKEN, links.next === null ? UNPUBLISHED : videoLink(links.next));
-    rules.push({ heading, replacement });
-  }
-  return rules;
-}
-
 function countHeadings(headings: (string | undefined)[]): Map<string | undefined, number> {
   const counts = new Map<string | undefined, number>();
   for (const heading of headings) {
     counts.set(heading, (counts.get(heading) ?? 0) + 1);
   }
   return counts;
-}
-
-function composeDescription(lines: DescriptionLine[], appended: string[]): string {
-  if (appended.length === 0 && !lines.some((line) => line.removed)) {
-    return lines.map((line) => line.text + line.ending).join("");
-  }
-  const ending = lines.find((line) => line.ending !== "")?.ending ?? "\n";
-  const finalEnding = lines.at(-1)?.ending ?? "";
-  const retained = lines.filter((line) => !line.removed);
-  let insertion = retained.length;
-  while (insertion > 0 && retained[insertion - 1]?.text.trim() === "") {
-    insertion -= 1;
-  }
-  retained.splice(insertion, 0, ...appended.map((text) => ({ text, ending })));
-  return retained
-    .map((line, index) => {
-      const separator =
-        index === retained.length - 1 && finalEnding === "" ? "" : line.ending || ending;
-      return line.text + separator;
-    })
-    .join("");
-}
-
-export function generateDescription(
-  description: string,
-  template: TemplateRow[],
-  links: PlaylistLinks,
-): { description: string; warnings: string[] } {
-  const warnings: string[] = [];
-  const lines = descriptionLines(description);
-  const linesByHeading = new Map<string, DescriptionLine[]>();
-  for (const line of lines) {
-    const heading = lineHeading(line.text);
-    if (heading !== undefined) {
-      const matches = linesByHeading.get(heading) ?? [];
-      matches.push(line);
-      linesByHeading.set(heading, matches);
-    }
-  }
-
-  const rules = templateRules(template, links, warnings);
-  const templateHeadingCounts = countHeadings(rules.map((rule) => rule.heading));
-  const appended: string[] = [];
-  for (const rule of rules) {
-    if ((templateHeadingCounts.get(rule.heading) ?? 0) > 1) {
-      warnings.push(`テンプレートの「${rule.heading}」の照合先が重複しています。`);
-      continue;
-    }
-    const matches = linesByHeading.get(rule.heading) ?? [];
-    if (matches.length > 1) {
-      warnings.push(`概要欄に「${rule.heading}」の候補が複数あります。該当行を確認してください。`);
-      continue;
-    }
-    const line = matches[0];
-    if (line === undefined) {
-      if (rule.replacement !== null) {
-        appended.push(rule.replacement);
-      }
-    } else if (rule.replacement === null) {
-      line.removed = true;
-    } else {
-      line.text = rule.replacement;
-    }
-  }
-  return { description: composeDescription(lines, appended), warnings };
 }
 
 type DiffLine<Kind> = { text: string; kind: Kind };

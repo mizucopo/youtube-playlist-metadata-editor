@@ -103,7 +103,7 @@ button:disabled {
   opacity: 0.6;
 }
 
-input:not([type="checkbox"]),
+input,
 select,
 textarea {
   min-width: 0;
@@ -113,10 +113,6 @@ textarea {
   padding: 0.48rem 0.62rem;
   background: var(--white);
   color: var(--ink);
-}
-
-input[type="checkbox"] {
-  accent-color: var(--blue);
 }
 
 input::placeholder {
@@ -258,24 +254,33 @@ legend {
   overflow-wrap: anywhere;
 }
 
-.template-rows {
-  display: grid;
-  gap: 0.28rem;
+.template-variables {
+  display: flex;
+  gap: 0.25rem 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.7rem;
 }
 
-.template-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.45rem;
+.template-variables strong {
+  flex-basis: 100%;
 }
 
-.template-row input[type="text"] {
-  padding-block: 0.29rem;
+.template-variables code {
+  color: #2147a7;
+  background: var(--pale-blue);
+  border-radius: 4px;
+  padding: 0.08rem 0.28rem;
+  font-weight: 700;
+}
+
+#template-settings textarea {
+  display: block;
+  resize: vertical;
+  margin-bottom: 0.55rem;
 }
 
 .template-actions {
-  justify-content: space-between;
+  justify-content: flex-end;
   margin-top: 0.45rem;
 }
 
@@ -572,7 +577,13 @@ summary {
   gap: 0.42rem;
 }
 
-.copy-button {
+.video-actions {
+  display: flex;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
+.icon-button {
   position: relative;
   display: inline-grid;
   place-items: center;
@@ -586,7 +597,7 @@ summary {
   border-radius: 6px;
 }
 
-.copy-button:is(:hover, :focus-visible):enabled {
+.icon-button:is(:hover, :focus-visible):enabled {
   filter: none;
   background: var(--pale-blue);
 }
@@ -624,7 +635,7 @@ summary {
   text-wrap: balance;
 }
 
-.copy-button:is(:hover, :focus-visible):enabled .copy-tooltip,
+.icon-button:is(:hover, :focus-visible):enabled .copy-tooltip,
 .copy-button:is(.copied, .copy-failed) .copy-tooltip {
   visibility: visible;
 }
@@ -675,6 +686,36 @@ dialog::backdrop {
   background: #19294955;
 }
 
+#confirm-dialog:has(#confirm-details:not(:empty)) {
+  width: min(90vw, 48rem);
+}
+
+#confirm-details:not(:empty) {
+  margin-top: 1rem;
+  max-height: 48vh;
+  overflow: auto;
+}
+
+#confirm-details table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+}
+
+#confirm-details :is(th, td) {
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+#confirm-details th {
+  background: var(--pale-blue);
+  font-size: 0.88rem;
+}
+
 dialog p,
 dialog label,
 .dialog-actions {
@@ -690,6 +731,14 @@ dialog input {
 }
 
 @media (max-width: 760px) {
+  .item-identity {
+    flex-wrap: wrap;
+  }
+
+  .video-actions {
+    margin-left: 1.75rem;
+  }
+
   .settings {
     grid-template-columns: 1fr;
   }

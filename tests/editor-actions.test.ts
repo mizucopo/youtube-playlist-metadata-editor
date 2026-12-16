@@ -1,0 +1,322 @@
+// @vitest-environment jsdom
+
+import { readFileSync } from "node:fs";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { invoke } from "@tauri-apps/api/core";
+import { beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "1.0.0" }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("../src/lib/updater.js", () => ({ startUpdater: () => vi.fn() }));
+
+const ipc = vi.mocked(invoke);
+const original = { title: "動画1", description: "本文1" };
+const latest = { title: "Studioのタイトル", description: "Studioの概要欄" };
+const refreshed = { metadata: latest, privacy: "private", live: "upcoming" };
+const templateAction = "この動画にテンプレートを反映";
+const refreshAction = "YouTubeから最新情報を取得";
+const field = (id: string) =>
+  document.querySelector<HTMLInputElement | HTMLTextAreaElement>("#" + id)!;
+const description = (index: number) => field("draft-description-" + index).value;
+const row = (index: number) => document.querySelectorAll("#playlist-items article")[index]!;
+const icon = (index: number, label: string) =>
+  row(index).querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+const apply = () => row(0).querySelector<HTMLButtonElement>(".item-actions button:last-child")!;
+const generate = () => document.querySelector<HTMLButtonElement>("#generate-button")!.click();
+let dialog: HTMLDialogElement;
+
+function edit(id: string, value: string) {
+  field(id).value = value;
+  field(id).dispatchEvent(new Event("input"));
+}
+
+function checkDialog(title: string, action: string) {
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector("h2")?.textContent).toBe(title);
+  expect(dialog.querySelector("#confirm-button")?.textContent).toBe(action);
+  expect(document.activeElement).toBe(dialog.querySelector('[value="cancel"]'));
+}
+
+async function respond(action: "cancel" | "Esc" | "confirm") {
+  if (action === "Esc") dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+  else dialog.querySelector<HTMLButtonElement>(`[value="${action}"]`)!.click();
+  await nextTurn();
+}
+
+beforeEach(async () => {
+  vi.resetModules();
+  localStorage.clear();
+  document.documentElement.innerHTML = readFileSync("index.html", "utf8");
+  dialog = document.querySelector("#confirm-dialog")!;
+  dialog.showModal = () => {
+    dialog.open = true;
+  };
+  dialog.close = () => {
+    dialog.open = false;
+  };
+  ipc
+    .mockReset()
+    .mockResolvedValueOnce({ status: "connected", channel: { id: "test", title: "テスト" } })
+    .mockResolvedValueOnce([{ id: "list", title: "リスト" }])
+    .mockResolvedValueOnce({
+      id: "list",
+      items: ["a", "b", "c", null].map((videoId, i) => ({
+        entryId: String(i),
+        videoId,
+        privacy: "public",
+        live: "video",
+        unavailableReason: videoId ? null : "取得不可",
+        metadata: { title: `動画${i + 1}`, description: `本文${i + 1}` },
+      })),
+    });
+  await import("../src/main.js");
+  document.querySelector<HTMLButtonElement>("#playlist-options button")!.click();
+  await nextTurn();
+  ipc.mockClear();
+});
+
+it("opens only the selected video and provides the five icons in order", async () => {
+  expect(
+    Array.from(row(1).querySelectorAll("header button"), (el) => el.getAttribute("aria-label")),
+  ).toEqual([
+    "動画リンクをコピー",
+    "動画を開く",
+    "YouTube Studioで編集",
+    templateAction,
+    refreshAction,
+  ]);
+  expect(row(3).querySelector("header button:enabled")).toBeNull();
+  icon(0, "動画を開く").click();
+  await nextTurn();
+  icon(1, "YouTube Studioで編集").click();
+  await nextTurn();
+  expect(ipc.mock.calls).toEqual([
+    ["open_video", { videoId: "a", studio: false }],
+    ["open_video", { videoId: "b", studio: true }],
+  ]);
+});
+
+it("converts legacy variables and reuses the original body for a single row", async () => {
+  edit("template-header", "冒頭 {{次の動画}}");
+  edit("template-footer", "末尾\n{{前の動画}}");
+  expect(field("template-footer").value).toBe("末尾\n{{PREV}}");
+  edit("draft-title-1", "タイトルのみ");
+  icon(1, templateAction).click();
+  icon(1, templateAction).click();
+  expect(description(1)).toBe("冒頭 https://youtu.be/c\n本文2\n末尾\nhttps://youtu.be/a");
+  edit("draft-description-1", "追記");
+  icon(1, templateAction).click();
+  checkDialog("概要欄の下書きを上書きしますか？", "テンプレートを反映");
+  await respond("Esc");
+  expect(description(1)).toBe("追記");
+  icon(1, templateAction).click();
+  await respond("confirm");
+  expect(field("draft-title-1").value).toBe("タイトルのみ");
+  expect(description(1)).toContain("本文2");
+  expect(description(0)).toBe("本文1");
+  expect(description(2)).toBe("本文3");
+  expect(ipc).not.toHaveBeenCalled();
+});
+
+it.each(["Esc", "cancel"] as const)(
+  "plans all drafts before replacing manual descriptions, including %s",
+  async (action) => {
+    edit("template-header", "先頭");
+    edit("draft-title-0", "タイトルのみ");
+    edit("draft-description-1", "手編集");
+    edit("draft-description-2", "先頭\n本文3");
+    generate();
+    checkDialog("下書きを上書きしますか？", "上書きして作成");
+    expect(dialog.textContent).toMatch(/1\s*件/u);
+    await respond(action);
+    expect([0, 1, 2].map(description)).toEqual(["本文1", "手編集", "先頭\n本文3"]);
+    generate();
+    await respond("confirm");
+    expect([0, 1, 2].map(description)).toEqual(["先頭\n本文1", "先頭\n本文2", "先頭\n本文3"]);
+    expect(field("draft-title-0").value).toBe("タイトルのみ");
+    edit("template-header", "新しい先頭");
+    generate();
+    expect(dialog.open).toBe(false);
+    expect(description(1)).toBe("新しい先頭\n本文2");
+    expect(ipc).not.toHaveBeenCalled();
+  },
+);
+
+it("blocks an oversized UTF-8 description until it is corrected", () => {
+  edit("template-header", "あ".repeat(1665));
+  generate();
+  expect(row(0).textContent).toContain("5,000");
+  expect(apply().disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>("#apply-all-button")!.disabled).toBe(true);
+  edit("draft-description-0", "あ".repeat(1666) + "ab");
+  expect(apply().disabled).toBe(false);
+});
+
+it("refreshes one video once, keeping other drafts and recomputing links", async () => {
+  edit("draft-description-1", "他の動画");
+  ipc.mockResolvedValueOnce(refreshed);
+  const refresh = icon(0, refreshAction);
+  refresh.click();
+  refresh.click();
+  await nextTurn();
+  expect(dialog.open).toBe(false);
+  expect(ipc.mock.calls).toEqual([["refresh_video", { videoId: "a" }]]);
+  expect(description(0)).toBe(latest.description);
+  expect(field("draft-title-0").value).toBe(latest.title);
+  expect(row(0).textContent).toContain("非公開");
+  expect(row(0).textContent).toContain("配信予定");
+  expect(description(1)).toBe("他の動画");
+  icon(1, templateAction).click();
+  await respond("confirm");
+  expect(description(1)).not.toContain("youtu.be/a");
+});
+
+it.each(["Esc", "cancel"] as const)(
+  "keeps drafts on %s or a read error, replacing them only after confirmation",
+  async (action) => {
+    edit("draft-title-0", "手編集");
+    ipc.mockResolvedValue(refreshed);
+    icon(0, refreshAction).click();
+    await nextTurn();
+    checkDialog("下書きを置き換えますか？", "置き換えて更新");
+    await respond(action);
+    expect(field("draft-title-0").value).toBe("手編集");
+    expect(description(0)).toBe(original.description);
+    ipc.mockRejectedValueOnce(new Error("取得エラー"));
+    icon(0, refreshAction).click();
+    await nextTurn();
+    expect(document.body.textContent).toContain("取得エラー");
+    expect(field("draft-title-0").value).toBe("手編集");
+    expect(row(0).querySelector("h3")?.textContent).toBe(original.title);
+    icon(0, refreshAction).click();
+    await nextTurn();
+    await respond("confirm");
+    expect(field("draft-title-0").value).toBe(latest.title);
+    expect(description(0)).toBe(latest.description);
+    expect(apply().disabled).toBe(true);
+    expect(ipc.mock.calls.every(([command]) => command === "refresh_video")).toBe(true);
+  },
+);
+
+it("saves immediately on an unchanged baseline and leaves a failed read retryable", async () => {
+  edit("draft-description-0", "下書き");
+  const draft = { ...original, description: "下書き" };
+  ipc.mockRejectedValueOnce("取得失敗").mockResolvedValueOnce({ kind: "saved", metadata: draft });
+  apply().click();
+  await nextTurn();
+  expect(ipc).toHaveBeenCalledExactlyOnceWith("apply_video", {
+    videoId: "a",
+    expected: original,
+    draft,
+    individual: true,
+  });
+  expect(row(0).textContent).toContain("取得失敗");
+  expect(description(0)).toBe("下書き");
+  apply().click();
+  await nextTurn();
+  expect(dialog.open).toBe(false);
+  expect(row(0).querySelector(".item-state")?.textContent).toBe("保存済み");
+});
+
+it.each(["Esc", "cancel"] as const)(
+  "keeps the draft and baseline on conflict dismissal via %s",
+  async (action) => {
+    edit("draft-title-0", "下書き");
+    ipc.mockResolvedValueOnce({ kind: "conflict", metadata: latest });
+    apply().click();
+    await nextTurn();
+    checkDialog("YouTube側で変更があります", "上書きして適用");
+    expect(dialog.textContent).toContain(latest.title);
+    expect(dialog.textContent).toContain(latest.description);
+    expect(dialog.textContent).toContain("下書き");
+    await respond(action);
+    expect(field("draft-title-0").value).toBe("下書き");
+    expect(row(0).querySelector("h3")?.textContent).toBe(original.title);
+    expect(ipc).toHaveBeenCalledOnce();
+    expect(apply().disabled).toBe(false);
+  },
+);
+
+it("requires fresh consent on a second change and preserves the remote-only title", async () => {
+  edit("draft-description-0", "編集中");
+  const again = { ...latest, title: "再変更" };
+  ipc
+    .mockResolvedValueOnce({ kind: "conflict", metadata: latest })
+    .mockResolvedValueOnce({ kind: "conflict", metadata: again })
+    .mockResolvedValueOnce({ kind: "saved", metadata: { ...again, description: "編集中" } });
+  apply().click();
+  await nextTurn();
+  await respond("confirm");
+  expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+    videoId: "a",
+    individual: true,
+    expected: latest,
+    draft: { ...latest, description: "編集中" },
+  });
+  checkDialog("YouTube側で変更があります", "上書きして適用");
+  expect(dialog.textContent).toContain(again.title);
+  expect(dialog.textContent).toContain("編集中");
+  await respond("confirm");
+  expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+    videoId: "a",
+    individual: true,
+    expected: again,
+    draft: { ...again, description: "編集中" },
+  });
+  expect(field("draft-title-0").value).toBe(again.title);
+});
+
+it("preserves remote-only descriptions on individual overwrite, keeping batch conflicts inline", async () => {
+  edit("draft-title-0", "下書き");
+  ipc
+    .mockResolvedValueOnce({ kind: "conflict", metadata: latest })
+    .mockResolvedValueOnce({ kind: "saved", metadata: { ...latest, title: "下書き" } });
+  apply().click();
+  await nextTurn();
+  await respond("confirm");
+  expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+    videoId: "a",
+    individual: true,
+    expected: latest,
+    draft: { ...latest, title: "下書き" },
+  });
+  edit("draft-title-0", "一括");
+  ipc.mockResolvedValueOnce({ kind: "conflict", metadata: original });
+  document.querySelector<HTMLButtonElement>("#apply-all-button")!.click();
+  await respond("confirm");
+  expect(dialog.open).toBe(false);
+  expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+    videoId: "a",
+    expected: { ...latest, title: "下書き" },
+    draft: { ...latest, title: "一括" },
+  });
+  expect(row(0).textContent).toContain("最新の内容を基準にする");
+});
+
+it("keeps a generated link visible but prevents publishing it after the target becomes private", async () => {
+  icon(1, templateAction).click();
+  const nextRow = row(1);
+  const saveNext = nextRow.querySelector<HTMLButtonElement>(".item-actions button:last-child")!;
+  expect(description(1)).toContain("youtu.be/a");
+  expect(saveNext.disabled).toBe(false);
+  ipc.mockResolvedValueOnce(refreshed);
+  icon(0, refreshAction).click();
+  await nextTurn();
+  expect(row(1)).toBe(nextRow);
+  expect(description(1)).toContain("youtu.be/a");
+  expect(saveNext.disabled).toBe(true);
+  icon(1, templateAction).click();
+  expect(dialog.open).toBe(false);
+  expect(description(1)).not.toContain("youtu.be/a");
+  expect(saveNext.disabled).toBe(false);
+});
+
+it("does not ask to discard a draft when every local edit is already on YouTube", async () => {
+  edit("draft-title-0", latest.title);
+  ipc.mockResolvedValueOnce(refreshed);
+  icon(0, refreshAction).click();
+  await nextTurn();
+  expect(dialog.open).toBe(false);
+  expect(description(0)).toBe(latest.description);
+  expect(apply().disabled).toBe(true);
+});
