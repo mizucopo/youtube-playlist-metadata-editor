@@ -19,7 +19,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
 use update_policy::UpdateGate;
-use youtube::{ApiError, ApplyResult, Channel, Metadata, Playlist, PlaylistChoice};
+use youtube::{ApiError, ApplyResult, Channel, Metadata, Playlist, PlaylistChoice, VideoDetails};
 
 struct Connection {
     session: Session,
@@ -297,12 +297,42 @@ async fn load_playlist(
 }
 
 #[tauri::command]
+async fn open_video(
+    gate: State<'_, UpdateGate>,
+    app: tauri::AppHandle,
+    video_id: String,
+    studio: bool,
+) -> Result<(), String> {
+    let _work = gate.begin_work()?;
+    let url = youtube::video_url(&video_id, studio)?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| "既定のブラウザーを開けませんでした。".into())
+}
+
+#[tauri::command]
+async fn refresh_video(
+    gate: State<'_, UpdateGate>,
+    state: State<'_, AppState>,
+    video_id: String,
+) -> Result<VideoDetails, OperationError> {
+    let _work = gate.begin_work().map_err(OperationError::message)?;
+    let mut google = state.google.lock().await;
+    let (token, channel) = youtube_access(&state.client, &mut google.connection).await?;
+    match youtube::refresh(&state.client, &token, &channel.id, &video_id).await {
+        Ok(details) => Ok(details),
+        Err(error) => Err(youtube_failure(&state.client, &mut google.connection, error).await),
+    }
+}
+
+#[tauri::command]
 async fn apply_video(
     gate: State<'_, UpdateGate>,
     state: State<'_, AppState>,
     video_id: String,
     expected: Metadata,
     draft: Metadata,
+    individual: Option<bool>,
 ) -> Result<ApplyResult, OperationError> {
     let _work = gate.begin_work().map_err(OperationError::message)?;
     let mut google = state.google.lock().await;
@@ -314,6 +344,7 @@ async fn apply_video(
         &video_id,
         &expected,
         &draft,
+        individual.unwrap_or(false),
     )
     .await;
     match result {
@@ -423,6 +454,8 @@ pub fn run() {
             disconnect_google,
             list_owned_playlists,
             load_playlist,
+            open_video,
+            refresh_video,
             apply_video,
             copy_text
         ])
