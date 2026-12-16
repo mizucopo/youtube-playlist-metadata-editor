@@ -375,15 +375,19 @@ legend {
 }
 
 .item-header {
-  flex-wrap: wrap;
   padding: 0.47rem 0.75rem;
   background: #f7f9fd;
   border-bottom: 1px solid var(--border);
 }
 
 .item-identity {
-  flex-wrap: wrap;
+  min-width: 0;
   gap: 0.42rem;
+}
+
+.item-identity .chip,
+.item-state {
+  flex-shrink: 0;
 }
 
 .position {
@@ -393,6 +397,8 @@ legend {
 }
 
 .item-state {
+  min-width: 4em;
+  text-align: right;
   color: var(--muted);
   font-size: 0.84rem;
 }
@@ -414,12 +420,12 @@ legend {
   padding-left: 0.95rem;
 }
 
-.editable-comparison {
+.split-comparison {
   position: relative;
   gap: 0 2.1rem;
 }
 
-.editable-comparison::before {
+.split-comparison::before {
   content: "";
   position: absolute;
   inset-block: 0.65rem;
@@ -460,7 +466,7 @@ legend {
   padding-top: 0.32rem;
 }
 
-.editable-comparison .description.original {
+.split-comparison .description.original {
   /* Leave five lines of space at the inherited line height of 1.5. */
   padding-bottom: calc(0.45rem + 7.5em);
 }
@@ -560,19 +566,91 @@ summary {
   background: var(--white);
 }
 
-.copy-row {
+.new-item .field-label {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.42rem;
 }
 
-.copy-row .original {
-  flex: 1;
-  min-width: 0;
-}
-
-.copy-row button {
+.copy-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
   flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  color: var(--ink);
+  background: var(--white);
+  border-color: var(--border);
+  border-radius: 6px;
+}
+
+.copy-button:is(:hover, :focus-visible):enabled {
+  filter: none;
+  background: var(--pale-blue);
+}
+
+.copy-button.copied:enabled {
+  color: #1d684d;
+  background: var(--white);
+}
+
+.copy-button:not(.copied) .check-icon,
+.copy-button.copied .copy-icon {
+  display: none;
+}
+
+.copy-tooltip {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 0.5rem);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  padding: 0.3rem 0.55rem;
+  border-radius: 5px;
+  background: var(--ink);
+  color: var(--white);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.item-header .copy-tooltip {
+  /* Leave room on both sides of the icon even at the end of a long title. */
+  max-width: 10.5rem;
+  text-wrap: balance;
+}
+
+.copy-button:is(:hover, :focus-visible):enabled .copy-tooltip,
+.copy-button:is(.copied, .copy-failed) .copy-tooltip {
+  visibility: visible;
+}
+
+.copy-tooltip::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 0.55rem;
+  height: 0.55rem;
+  background: inherit;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.new-item .copy-button:not(.copied, .copy-failed) .copy-tooltip {
+  top: auto;
+  bottom: calc(100% + 0.5rem);
+}
+
+.new-item .copy-tooltip::before {
+  top: 100%;
+}
+
+.new-item :is(.copied, .copy-failed) .copy-tooltip::before {
+  top: 0;
 }
 
 .footer {
@@ -623,14 +701,5 @@ dialog input {
   .account {
     align-items: flex-end;
     flex-direction: column;
-  }
-
-  .copy-row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .copy-row .original {
-    width: 100%;
   }
 }

@@ -13,6 +13,10 @@ export type TemplateRow = { text: string; selected: boolean };
 
 type PlaylistLinks = { previous: string | null; next: string | null; final: boolean };
 
+export function videoLink(videoId: string): string {
+  return `https://youtu.be/${videoId}`;
+}
+
 function publicVideoId(item: PlaylistItem | undefined): string | null {
   return item?.privacy === "public" && item.live !== "upcoming" ? item.videoId : null;
 }
@@ -106,14 +110,8 @@ function templateRules(
     const replacement = omit
       ? null
       : row.text
-          .replaceAll(
-            PREVIOUS_TOKEN,
-            links.previous === null ? "" : `https://youtu.be/${links.previous}`,
-          )
-          .replaceAll(
-            NEXT_TOKEN,
-            links.next === null ? UNPUBLISHED : `https://youtu.be/${links.next}`,
-          );
+          .replaceAll(PREVIOUS_TOKEN, links.previous === null ? "" : videoLink(links.previous))
+          .replaceAll(NEXT_TOKEN, links.next === null ? UNPUBLISHED : videoLink(links.next));
     rules.push({ heading, replacement });
   }
   return rules;

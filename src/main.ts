@@ -7,6 +7,7 @@ import {
   mergeDescription,
   playlistLinks,
   templateLinkDirections,
+  videoLink,
   type Metadata,
   type PlaylistItem,
   type TemplateRow,
@@ -94,6 +95,50 @@ function button(label: string, className: string, action: () => void): HTMLButto
   element.type = "button";
   element.addEventListener("click", action);
   return element;
+}
+
+let clearCopyFeedback: (() => void) | undefined;
+
+function copyButton(target: "リンク" | "概要欄", text: string): HTMLButtonElement {
+  const label = target === "リンク" ? "動画リンクをコピー" : "概要欄をコピー";
+  const copy = button("", "copy-button", () => void copyText());
+  copy.setAttribute("aria-label", label);
+  copy.innerHTML = `
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <g class="copy-icon">
+        <rect x="3" y="8" width="13" height="13" rx="2" />
+        <path d="M8 8V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-3" />
+      </g>
+      <path class="check-icon" d="m4 12 5 5L20 6" />
+    </svg>`;
+  const tooltip = node("span", "copy-tooltip", label);
+  tooltip.setAttribute("role", "status");
+  copy.append(tooltip);
+
+  async function copyText(): Promise<void> {
+    clearCopyFeedback?.();
+    let timer: number | undefined;
+    const reset = () => {
+      window.clearTimeout(timer);
+      copy.classList.remove("copied", "copy-failed");
+      tooltip.textContent = label;
+      clearCopyFeedback = undefined;
+    };
+    clearCopyFeedback = reset;
+    const success = await invoke("copy_text", { text }).then(
+      () => true,
+      () => false,
+    );
+    // Only the latest click can show feedback, even if writes finish out of order.
+    if (clearCopyFeedback !== reset) return;
+    copy.classList.add(success ? "copied" : "copy-failed");
+    tooltip.textContent = success
+      ? `${target}をコピーしました`
+      : `${target}をコピーできませんでした`;
+    timer = window.setTimeout(reset, 2000);
+  }
+  return copy;
 }
 
 function fieldLabel(text: string, input?: HTMLInputElement | HTMLTextAreaElement): HTMLElement {
@@ -319,6 +364,7 @@ function itemCard(
     );
   }
   identity.append(title, node("span", `chip ${item.privacy}`, privacyLabel[item.privacy]));
+  if (item.videoId) identity.append(copyButton("リンク", videoLink(item.videoId)));
   const state = node("p", "item-state");
   state.setAttribute("aria-live", "polite");
   header.append(identity, state);
@@ -390,7 +436,7 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
   const block = node("div", "block-message");
   const footer = node("div", "draft-footer");
   footer.append(block, actions);
-  body.classList.add("editable-comparison");
+  body.classList.add("split-comparison");
   body.append(
     originalTitleField,
     draftTitleField,
@@ -591,21 +637,16 @@ function renderNewItem(): void {
   const identity = node("div", "item-identity");
   identity.append(node("span", "chip", "コピー専用"), node("h3", "", "新規用"));
   header.append(identity);
-  const body = node("div", "comparison item-body");
+  const body = node("div", "comparison item-body split-comparison");
   body.append(
     node("p", "hint", "コピーして YouTube Studio の動画・ライブ作成画面に貼り付けてください。"),
   );
-  const right = node("div", "draft-column");
-  const row = node("div", "copy-row");
-  const copy = button("概要欄をコピー", "", () => {
-    void invoke("copy_description", { description: result.description }).then(
-      () => displayNotice("新規用の概要欄をコピーしました。"),
-      (error: unknown) => displayNotice(errorMessage(error), true),
-    );
-  });
+  const right = node("div");
+  const label = fieldLabel("新規投稿の概要欄");
+  const copy = copyButton("概要欄", result.description);
   copy.dataset.empty = String(!result.description || !!result.warnings.length);
-  row.append(node("div", "original", result.description || "（空欄）"), copy);
-  right.append(fieldLabel("新規投稿の概要欄"), row);
+  label.append(copy);
+  right.append(label, node("div", "original", result.description || "（空欄）"));
   for (const warning of result.warnings) right.append(node("p", "block-message", warning));
   body.append(right);
   card.append(header, body);
