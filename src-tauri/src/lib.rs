@@ -282,6 +282,34 @@ async fn list_owned_playlists(
 }
 
 #[tauri::command]
+async fn confirm_playlist_deleted(
+    gate: State<'_, UpdateGate>,
+    state: State<'_, AppState>,
+    channel_id: String,
+    playlist_id: String,
+) -> Result<bool, String> {
+    let _work = gate.begin_work()?;
+    // Background cleanup must never refresh or invalidate the user's session.
+    let token = {
+        let google = state.google.lock().await;
+        let Some(Connection {
+            session,
+            channel: Some(channel),
+        }) = &google.connection
+        else {
+            return Err("Google に接続してください。".into());
+        };
+        if channel.id != channel_id {
+            return Err("接続中のチャンネルが変わりました。".into());
+        }
+        session.current_token().to_owned()
+    };
+    youtube::confirm_playlist_deleted(&state.client, &token, &playlist_id)
+        .await
+        .map_err(|error| error.message().to_owned())
+}
+
+#[tauri::command]
 async fn load_playlist(
     gate: State<'_, UpdateGate>,
     state: State<'_, AppState>,
@@ -453,6 +481,7 @@ pub fn run() {
             commit_google_connection,
             disconnect_google,
             list_owned_playlists,
+            confirm_playlist_deleted,
             load_playlist,
             open_video,
             refresh_video,

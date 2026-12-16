@@ -12,6 +12,15 @@ import {
   type PlaylistItem,
   type DescriptionTemplate,
 } from "./lib/editor.js";
+import {
+  defaultTemplate,
+  forgetPlaylist,
+  lastPlaylistId,
+  missingPlaylists,
+  readTemplate,
+  rememberPlaylist,
+  saveTemplate,
+} from "./lib/playlist-settings.js";
 import { startUpdater } from "./lib/updater.js";
 
 type Channel = { id: string; title: string };
@@ -51,11 +60,9 @@ type Draft = {
   saved: boolean;
 };
 
-const defaultTemplate: DescriptionTemplate = {
-  header: "前の動画：{{PREV}}\n次の動画：{{NEXT}}",
-  footer: "",
-};
-const template = { ...defaultTemplate };
+let loadedTemplate = defaultTemplate;
+let template = { ...loadedTemplate };
+let templateSaveFailed = false;
 const descriptionLimitMessage = "概要欄を UTF-8 で 5,000 バイト以内にしてください。";
 const encoder = new TextEncoder();
 function tooLong(text: string): boolean {
@@ -80,6 +87,7 @@ let channel: Channel | null = null;
 let connecting: ConnectionAttempt | null = null;
 let restoreStatus: "restoring" | "retry" | null = null;
 let playlistChoices: PlaylistChoices = { status: "idle" };
+let checkingPlaylists: Channel | null = null;
 let playlist: Playlist | null = null;
 let finalVideoId: string | null = null;
 let busy = false;
@@ -182,6 +190,7 @@ const playlistRetry = query<HTMLButtonElement>("#playlist-retry");
 const playlistSelection = query("#playlist-selection");
 const finalSelect = query<HTMLSelectElement>("#final-video");
 const templateSettings = query<HTMLFieldSetElement>("#template-settings");
+const templateError = query("#template-error");
 const generateButton = query<HTMLButtonElement>("#generate-button");
 const applyAll = query<HTMLButtonElement>("#apply-all-button");
 const retry = query<HTMLButtonElement>("#retry-button");
@@ -765,10 +774,28 @@ function templatesChanged(): void {
   refreshPlaylist();
 }
 
+function restoreTemplate(result: Playlist | null): void {
+  loadedTemplate = defaultTemplate;
+  templateSaveFailed = false;
+  templateError.hidden = true;
+  if (channel && result) {
+    try {
+      loadedTemplate = readTemplate(channel.id, result.id);
+    } catch {
+      templateError.textContent = "概要欄テンプレートを読み取れないため、初期値を表示しています。";
+      templateError.hidden = false;
+    }
+  }
+  template = { ...loadedTemplate };
+  query<HTMLTextAreaElement>("#template-header").value = template.header;
+  query<HTMLTextAreaElement>("#template-footer").value = template.footer;
+}
+
 function bindTemplate(key: keyof DescriptionTemplate): void {
   const field = query<HTMLTextAreaElement>(`#template-${key}`);
   field.value = template[key];
   field.addEventListener("input", () => {
+    if (!channel || !playlist) return;
     const normalized = normalizeTemplate(field.value);
     if (field.value !== normalized) {
       const cursor = normalizeTemplate(field.value.slice(0, field.selectionStart)).length;
@@ -776,6 +803,15 @@ function bindTemplate(key: keyof DescriptionTemplate): void {
       field.setSelectionRange(cursor, cursor);
     }
     template[key] = normalized;
+    try {
+      saveTemplate(channel.id, playlist.id, template);
+      templateSaveFailed = false;
+      templateError.hidden = true;
+    } catch {
+      templateSaveFailed = true;
+      templateError.textContent = "概要欄テンプレートをこの端末に保存できませんでした。";
+      templateError.hidden = false;
+    }
     templatesChanged();
   });
 }
@@ -1032,6 +1068,7 @@ async function saveBatch(failedOnly: boolean): Promise<void> {
 function setPlaylist(result: Playlist | null): void {
   const previous = result && playlist?.id === result.id ? new Map(drafts) : null;
   playlist = result;
+  restoreTemplate(result);
   drafts.clear();
   occurrences.clear();
   finalVideoId = null;
@@ -1162,15 +1199,41 @@ function renderPlaylistChoices(): void {
   }
 }
 
-async function loadOwnedPlaylists(): Promise<void> {
+async function checkMissingPlaylists(account: Channel, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  checkingPlaylists = account;
+  try {
+    for (const playlistId of ids) {
+      const deleted = await invoke<boolean>("confirm_playlist_deleted", {
+        channelId: account.id,
+        playlistId,
+      });
+      if (channel !== account) return;
+      if (deleted) {
+        try {
+          forgetPlaylist(account.id, playlistId);
+        } catch {
+          displayNotice("削除済みプレイリストの保存設定を消去できませんでした。", true);
+          return;
+        }
+      }
+    }
+  } catch {
+    // A failed check cannot establish deletion. Try again on the next successful listing.
+  } finally {
+    if (checkingPlaylists === account) checkingPlaylists = null;
+    refreshUpdater();
+  }
+}
+
+async function loadOwnedPlaylists(restoreLast = false): Promise<void> {
   const account = channel;
   if (!account || playlistChoices.status === "loading") return;
   playlistChoices = { status: "loading" };
   renderPlaylistChoices();
+  let items: PlaylistChoice[];
   try {
-    const items = await invoke<PlaylistChoice[]>("list_owned_playlists");
-    if (channel !== account) return;
-    playlistChoices = { status: "ready", items };
+    items = await invoke<PlaylistChoice[]>("list_owned_playlists");
   } catch (error) {
     if (channel !== account) return;
     if (isReauthorizationError(error)) {
@@ -1178,18 +1241,33 @@ async function loadOwnedPlaylists(): Promise<void> {
       return;
     }
     playlistChoices = { status: "error", message: errorMessage(error) };
+    renderPlaylistChoices();
+    return;
+  }
+  if (channel !== account) return;
+  playlistChoices = { status: "ready", items };
+  const owned = new Set(items.map(({ id }) => id));
+  try {
+    const last = restoreLast && lastPlaylistId(account.id);
+    if (last && owned.has(last)) void selectPlaylist(last);
+    void checkMissingPlaylists(account, missingPlaylists(account.id, owned));
+  } catch {
+    displayNotice("プレイリストの保存設定を読み取れませんでした。", true);
   }
   renderPlaylistChoices();
 }
 
 async function selectPlaylist(id: string): Promise<void> {
-  if (busy || !channel) return;
+  if (busy || !channel || confirmDialog.open) return;
+  const account = channel;
   const reloading = id === playlist?.id;
   if (
-    [...drafts.values()].some(isChanged) &&
+    (templateSaveFailed || [...drafts.values()].some(isChanged)) &&
     !(await confirmAction(
       reloading ? "プレイリストを再読み込み" : "プレイリストを切り替える",
-      "読み込みが完了すると未適用の下書きは消去されます。",
+      templateSaveFailed
+        ? "読み込みが完了すると、保存できなかったテンプレートの編集と未適用の下書きは消去されます。"
+        : "読み込みが完了すると未適用の下書きは消去されます。",
       reloading ? "再読み込み" : "切り替える",
     ))
   )
@@ -1198,8 +1276,15 @@ async function selectPlaylist(id: string): Promise<void> {
   displayNotice("プレイリストを読み込んでいます…");
   try {
     const result = await invoke<Playlist>("load_playlist", { playlistId: id });
+    if (channel !== account || result.id !== id)
+      throw new Error("プレイリストを確認できませんでした。");
     displayNotice("");
     setPlaylist(result);
+    try {
+      rememberPlaylist(account.id, id);
+    } catch {
+      displayNotice("最後に開いたプレイリストをこの端末に保存できませんでした。", true);
+    }
   } catch (error) {
     if (isReauthorizationError(error)) {
       showReauthorization(error);
@@ -1223,7 +1308,7 @@ async function restoreGoogle(): Promise<void> {
     case "connected":
       channel = result.channel;
       rememberGoogleConnection();
-      void loadOwnedPlaylists();
+      void loadOwnedPlaylists(true);
       break;
     case "reauthorize":
       showReauthorization(result);
@@ -1255,7 +1340,7 @@ async function toggleAccount(): Promise<void> {
   if (
     !(await confirmAction(
       "Google の接続を解除",
-      "Google Cloud プロジェクトへのアクセス許可を取り消します。未適用の下書きとこのアプリに保存された最終回の設定も消去します。",
+      "Google Cloud プロジェクトへのアクセス許可を取り消します。未適用の下書きと最終回の設定を消去します。保存済みの概要欄テンプレートと前回の選択は端末に残ります。",
       "許可を取り消す",
     ))
   )
@@ -1388,11 +1473,13 @@ const refreshUpdater = startUpdater(
   () =>
     busy ||
     playlistChoices.status === "loading" ||
+    checkingPlaylists !== null ||
     credentialsDialog.open ||
     confirmDialog.open ||
     [...drafts.values()].some((draft) => isChanged(draft) || draft.conflict !== null) ||
-    template.header !== defaultTemplate.header ||
-    template.footer !== defaultTemplate.footer,
+    templateSaveFailed ||
+    template.header !== loadedTemplate.header ||
+    template.footer !== loadedTemplate.footer,
 );
 for (const dialog of [confirmDialog, credentialsDialog]) {
   dialog.addEventListener("close", refreshUpdater);
