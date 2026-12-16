@@ -377,15 +377,15 @@ async fn youtube_failure(
 }
 
 #[tauri::command]
-async fn copy_description(
+async fn copy_text(
     gate: State<'_, UpdateGate>,
     app: tauri::AppHandle,
-    description: String,
+    text: String,
 ) -> Result<(), String> {
     let _work = gate.begin_work()?;
     app.clipboard()
-        .write_text(description)
-        .map_err(|_| "概要欄をクリップボードにコピーできませんでした。".into())
+        .write_text(text)
+        .map_err(|_| "クリップボードにコピーできませんでした。".into())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -424,7 +424,7 @@ pub fn run() {
             list_owned_playlists,
             load_playlist,
             apply_video,
-            copy_description
+            copy_text
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Tauri application");
