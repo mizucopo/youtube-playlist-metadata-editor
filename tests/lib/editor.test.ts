@@ -268,3 +268,32 @@ describe("description diff", () => {
     });
   });
 });
+
+it("does not leave direct watch and shared video links in a finale or before an unpublished upload", () => {
+  const template = { header: "次の動画：{{NEXT}}", footer: "" };
+  for (const url of [
+    "https://www.youtube.com/watch?v=abc-123",
+    "https://m.youtube.com/watch?list=PL&t=37&v=abc-123",
+    "https://youtu.be/abc-123?si=share",
+    "https://www.youtube.com/live/abc-123?feature=share",
+  ]) {
+    const source = "本文\n次の動画：" + url;
+    expect(generateDescription(source, template, { ...noLinks, final: true }).description).toBe(
+      "本文",
+    );
+    expect(generateDescription(source, template, noLinks).description).toBe(
+      "次の動画：********\n本文",
+    );
+  }
+  for (const value of [
+    "https://youtu.be/abc-123?si=share の解説",
+    "https://youtu.be/abc-123。",
+    "https://example.org/watch?v=abc",
+    "https://www.youtube.com/playlist?list=PL",
+  ]) {
+    const source = "本文\n次の動画：" + value;
+    expect(generateDescription(source, template, { ...noLinks, final: true }).description).toBe(
+      source,
+    );
+  }
+});

@@ -98,7 +98,16 @@ function linkValue(line: DescriptionLine, heading: string): string | undefined {
   return match?.[1] === heading ? match[2] : undefined;
 }
 
-const existingLink = /^(?:https:\/\/youtu\.be\/[\w-]+|\*{8})$/u;
+function isVideoLink(value: string): boolean {
+  if (value === UNPUBLISHED) return true;
+  // Accept shared links, but never treat prose following the URL as part of a link.
+  if (!/^https?:\/\/[\w./?&=#%+-]+$/iu.test(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.hostname === "youtu.be") return /^\/[\w-]+\/?$/u.test(url.pathname);
+  if (!/^(?:(?:www|m)\.)?youtube\.com$/u.test(url.hostname)) return false;
+  if (url.pathname === "/watch") return /^[\w-]+$/u.test(url.searchParams.get("v") ?? "");
+  return /^\/(?:shorts|live)\/[\w-]+\/?$/u.test(url.pathname);
+}
 
 export function generateDescription(
   description: string,
@@ -150,7 +159,7 @@ export function generateDescription(
     if (!dedicated.length || varies) continue;
     const matches = source.flatMap((line) => {
       const value = linkValue(line, heading);
-      return value && existingLink.test(value) ? [{ line, value }] : [];
+      return value && isVideoLink(value) ? [{ line, value }] : [];
     });
     // Repeated links inside exact template blocks are intentional. Never guess among others.
     if (!matches.some(({ line }) => body.has(line))) continue;

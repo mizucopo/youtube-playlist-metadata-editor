@@ -30,13 +30,20 @@ type PlaylistChoices =
   | { status: "error"; message: string };
 type ApplyResult = { kind: "saved" | "conflict"; metadata: Metadata };
 type Outcome = "saved" | "failed" | "conflict";
+type GeneratedDescription = {
+  manual: boolean;
+  template: DescriptionTemplate;
+  source: string;
+  description: string;
+  warnings: string[];
+};
 type Draft = {
   videoId: string;
   index: number;
   item: PlaylistItem;
   metadata: Metadata;
-  descriptionSource: string;
-  generatedDescription: string | null;
+  generated: GeneratedDescription | null;
+  savedTemplate: GeneratedDescription | null;
   stale: boolean;
   warnings: string[];
   conflict: Metadata | null;
@@ -262,6 +269,26 @@ function isChanged(draft: Draft): boolean {
     draft.item.metadata.title !== draft.metadata.title ||
     draft.item.metadata.description !== draft.metadata.description
   );
+}
+
+// Re-expand variables from a known source only while the saved text and template match.
+// Never infer an old template from similar text in a Studio edit.
+function templateSource(draft: Draft): string {
+  const saved = draft.savedTemplate;
+  if (
+    saved &&
+    saved.description === draft.item.metadata.description &&
+    saved.template.header === template.header &&
+    saved.template.footer === template.footer
+  ) {
+    return saved.source;
+  }
+  return draft.item.metadata.description;
+}
+
+function hasManualDescription(draft: Draft): boolean {
+  if (!draft.generated) return draft.metadata.description !== draft.item.metadata.description;
+  return draft.metadata.description !== draft.generated.description || draft.generated.manual;
 }
 
 function ready(draft: Draft): boolean {
@@ -580,7 +607,6 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
   });
   draftDescription.addEventListener("input", () => {
     draft.metadata.description = draftDescription.value;
-    if (draft.generatedDescription === null) draft.descriptionSource = draftDescription.value;
     draft.saved = false;
     draft.error = null;
     refresh();
@@ -643,6 +669,22 @@ function renderBlock(block: HTMLElement, draft: Draft): void {
     block.textContent = descriptionLimitMessage;
   } else if (draft.stale) {
     block.textContent = "テンプレートまたは前後リンクが変わりました。下書きを再作成してください。";
+    if (hasManualDescription(draft)) {
+      const keep = button("手入力した下書きを使う", "secondary", () => {
+        draft.generated = null;
+        draft.stale = false;
+        refreshPlaylist();
+      });
+      keep.disabled = busy;
+      block.replaceChildren(
+        node(
+          "p",
+          "",
+          "テンプレートまたは前後リンクが変わりました。手入力を残す場合は、リンク先を確認してください。",
+        ),
+        keep,
+      );
+    }
   } else if (draft.warnings.length) {
     const list = node("ul");
     for (const warning of draft.warnings) list.append(node("li", "", warning));
@@ -661,23 +703,22 @@ function renderBlock(block: HTMLElement, draft: Draft): void {
 function acceptLatest(draft: Draft, latest: Metadata): void {
   const previous = draft.item.metadata;
   if (draft.metadata.title === previous.title) draft.metadata.title = latest.title;
-  const regenerate = draft.generatedDescription !== null && !draft.stale;
+  const regenerate = draft.generated !== null && !draft.stale;
   const manual = manualDescription(draft);
   const merged =
     manual === null ? null : mergeDescription(previous.description, latest.description, manual);
+  if (latest.description !== previous.description) draft.savedTemplate = null;
   draft.item.metadata = { ...latest };
   draft.conflict = null;
   draft.error = null;
-  draft.generatedDescription = null;
+  draft.generated = null;
   if (merged === null) {
     draft.stale = false;
-    draft.descriptionSource = draft.metadata.description;
     draft.warnings = [
       "概要欄の同じ箇所に変更があります。左側の最新内容と下書きの差分を確認してください。",
     ];
     return;
   }
-  draft.descriptionSource = merged;
   draft.metadata.description = merged;
   if (playlist && regenerate) {
     const result = preview(playlist.items, draft, merged);
@@ -717,7 +758,7 @@ function renderNewItem(): void {
 
 function templatesChanged(): void {
   for (const draft of drafts.values()) {
-    if (draft.generatedDescription !== null) draft.stale = true;
+    if (draft.generated !== null) draft.stale = true;
   }
   query("#final-hint").textContent = finalHint();
   renderNewItem();
@@ -739,7 +780,11 @@ function bindTemplate(key: keyof DescriptionTemplate): void {
   });
 }
 
-function preview(items: PlaylistItem[], draft: Draft, source = draft.item.metadata.description) {
+function preview(
+  items: PlaylistItem[],
+  draft: Draft,
+  source = templateSource(draft),
+): GeneratedDescription {
   const links = playlistLinks(items, draft.index, finalVideoId);
   const ambiguous = { previous: false, next: false };
   for (const index of occurrences.get(draft.videoId) ?? []) {
@@ -748,13 +793,17 @@ function preview(items: PlaylistItem[], draft: Draft, source = draft.item.metada
     ambiguous.previous ||= other.previous !== links.previous;
     ambiguous.next ||= other.next !== links.next;
   }
-  return { source, ...generateDescription(source, template, links, ambiguous) };
+  return {
+    source,
+    manual: source !== templateSource(draft),
+    template: { ...template },
+    ...generateDescription(source, template, links, ambiguous),
+  };
 }
 
-function setGenerated(draft: Draft, result: ReturnType<typeof preview>): void {
-  draft.descriptionSource = result.source;
+function setGenerated(draft: Draft, result: GeneratedDescription): void {
   draft.metadata.description = result.description;
-  draft.generatedDescription = result.description;
+  draft.generated = result;
   draft.stale = false;
   draft.warnings = result.warnings;
   draft.saved = false;
@@ -768,12 +817,8 @@ async function generate(single?: Draft): Promise<void> {
   for (const draft of single ? [single] : drafts.values()) {
     if (draft.conflict) continue;
     const result = preview(playlist.items, draft);
-    const current = draft.metadata.description;
-    const manual =
-      current !== (draft.generatedDescription ?? draft.item.metadata.description) ||
-      (draft.generatedDescription !== null &&
-        draft.descriptionSource !== draft.item.metadata.description);
-    if (manual && current !== result.description) overwritten++;
+    if (hasManualDescription(draft) && draft.metadata.description !== result.description)
+      overwritten++;
     plans.push({ draft, result });
   }
   if (overwritten) {
@@ -798,18 +843,17 @@ async function generate(single?: Draft): Promise<void> {
 }
 
 function manualDescription(draft: Draft): string | null {
-  if (draft.generatedDescription === null) return draft.descriptionSource;
+  if (!draft.generated) return draft.metadata.description;
   return mergeDescription(
-    draft.generatedDescription,
-    draft.descriptionSource,
+    draft.generated.description,
+    draft.generated.source,
     draft.metadata.description,
   );
 }
 
 function resetDraft(draft: Draft): void {
   draft.metadata = { ...draft.item.metadata };
-  draft.descriptionSource = draft.metadata.description;
-  draft.generatedDescription = null;
+  draft.generated = null;
   draft.stale = false;
   draft.warnings = [];
   draft.conflict = null;
@@ -839,6 +883,7 @@ async function refreshVideo(draft: Draft): Promise<void> {
     )
       return;
 
+    if (latest.metadata.description !== draft.item.metadata.description) draft.savedTemplate = null;
     const statusChanged = draft.item.privacy !== latest.privacy || draft.item.live !== latest.live;
     for (const index of occurrences.get(draft.videoId) ?? []) {
       const item = playlist.items[index];
@@ -848,9 +893,13 @@ async function refreshVideo(draft: Draft): Promise<void> {
     if (statusChanged) {
       // A newly private or upcoming video must not remain an automatic link target.
       for (const other of drafts.values()) {
-        if (other.generatedDescription === null || other.stale) continue;
-        const result = preview(playlist.items, other, other.descriptionSource);
-        if (other.generatedDescription !== result.description) other.stale = true;
+        if (!other.generated || other.stale) continue;
+        const result = preview(playlist.items, other, other.generated.source);
+        if (
+          other.generated.description !== result.description ||
+          result.warnings.some((warning) => !other.generated?.warnings.includes(warning))
+        )
+          other.stale = true;
       }
     }
     renderPlaylistInfo();
@@ -935,6 +984,10 @@ async function save(targets: Draft[], batch: boolean): Promise<void> {
           draft.conflict = result.metadata;
           tally.conflict++;
         } else {
+          if (result.metadata.description !== draft.item.metadata.description) {
+            draft.savedTemplate =
+              result.metadata.description === draft.generated?.description ? draft.generated : null;
+          }
           draft.item.metadata = { ...result.metadata };
           resetDraft(draft);
           draft.saved = true;
@@ -977,6 +1030,7 @@ async function saveBatch(failedOnly: boolean): Promise<void> {
 }
 
 function setPlaylist(result: Playlist | null): void {
+  const previous = result && playlist?.id === result.id ? new Map(drafts) : null;
   playlist = result;
   drafts.clear();
   occurrences.clear();
@@ -994,13 +1048,14 @@ function setPlaylist(result: Playlist | null): void {
       positions.push(index);
       occurrences.set(videoId, positions);
       if (item.unavailableReason || drafts.has(videoId)) continue;
+      const saved = previous?.get(videoId)?.savedTemplate;
       drafts.set(videoId, {
         videoId,
         item,
         index,
         metadata: { ...item.metadata },
-        descriptionSource: item.metadata.description,
-        generatedDescription: null,
+        savedTemplate: saved?.description === item.metadata.description ? saved : null,
+        generated: null,
         stale: false,
         warnings: [],
         conflict: null,

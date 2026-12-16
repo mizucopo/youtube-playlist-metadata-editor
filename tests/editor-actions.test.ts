@@ -320,3 +320,77 @@ it("does not ask to discard a draft when every local edit is already on YouTube"
   expect(description(0)).toBe(latest.description);
   expect(apply().disabled).toBe(true);
 });
+
+it("lets the user keep a manually corrected draft after cancelling regeneration", async () => {
+  generate();
+  edit("draft-description-0", "手動で修正したリンクと本文");
+  edit("template-header", "新しいヘッダー");
+  generate();
+  await respond("cancel");
+  expect(description(0)).toBe("手動で修正したリンクと本文");
+  expect(apply().disabled).toBe(true);
+  const keep = row(0).querySelector<HTMLButtonElement>(".block-message button");
+  expect(keep?.textContent).toBe("手入力した下書きを使う");
+  keep!.click();
+  expect(description(0)).toBe("手動で修正したリンクと本文");
+  expect(apply().disabled).toBe(false);
+  icon(0, templateAction).click();
+  checkDialog("概要欄の下書きを上書きしますか？", "テンプレートを反映");
+  await respond("cancel");
+  expect(ipc).not.toHaveBeenCalled();
+});
+
+it("replaces the exact saved template when a link becomes private without stripping Studio edits", async () => {
+  edit("template-header", "シリーズ\n次回はこちら {{NEXT}}");
+  edit("template-footer", "また見てね {{NEXT}}");
+  icon(0, templateAction).click();
+  const saved = { ...original, description: description(0) };
+  expect(saved.description).toContain("youtu.be/b");
+  ipc
+    .mockResolvedValueOnce({ kind: "saved", metadata: saved })
+    .mockResolvedValueOnce({ ...refreshed, metadata: saved, privacy: "public", live: "video" })
+    .mockResolvedValueOnce(refreshed)
+    .mockResolvedValueOnce({ ...refreshed, metadata: latest });
+  apply().click();
+  await nextTurn();
+  icon(0, refreshAction).click();
+  await nextTurn();
+  icon(1, refreshAction).click();
+  await nextTurn();
+  icon(0, templateAction).click();
+  icon(0, templateAction).click();
+  expect(dialog.open).toBe(false);
+  expect(description(0)).toBe("シリーズ\n次回はこちら ********\n本文1\nまた見てね ********");
+  icon(0, refreshAction).click();
+  await nextTurn();
+  await respond("confirm");
+  icon(0, templateAction).click();
+  expect(description(0)).toContain(latest.description);
+  expect(description(0)).not.toContain(original.description);
+});
+
+it("blocks an existing draft when refresh makes a duplicate's position ambiguous without changing text", async () => {
+  ipc.mockResolvedValueOnce({
+    id: "list",
+    items: ["a", "b", "a"].map((videoId, index) => ({
+      entryId: String(index),
+      videoId,
+      privacy: videoId === "b" ? "private" : "public",
+      live: "video",
+      unavailableReason: null,
+      metadata: original,
+    })),
+  });
+  document.querySelector<HTMLButtonElement>("#playlist-options button")!.click();
+  await nextTurn();
+  edit("template-header", "前の動画：{{PREV}}\nシリーズ");
+  icon(0, templateAction).click();
+  expect(description(0)).toBe("シリーズ\n本文1");
+  expect(apply().disabled).toBe(false);
+  ipc.mockResolvedValueOnce({ metadata: latest, privacy: "public", live: "video" });
+  icon(1, refreshAction).click();
+  await nextTurn();
+  expect(apply().disabled).toBe(true);
+  icon(0, templateAction).click();
+  expect(row(0).textContent).toContain("同じ動画が複数");
+});
