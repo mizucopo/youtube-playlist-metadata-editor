@@ -360,6 +360,30 @@ impl<'a> YouTube<'a> {
             .collect())
     }
 
+    async fn confirm_playlist_deleted(&self, id: &str) -> Result<bool, ApiError> {
+        if !valid_id(id) {
+            return Err(ApiError::new("無効なプレイリスト ID です。"));
+        }
+        let response = self
+            .get("playlistItems")
+            .query(&[("part", "id"), ("playlistId", id), ("maxResults", "1")])
+            .send()
+            .await?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(false);
+        }
+        let errors = error_reasons(response).await?;
+        match (status, errors.as_slice()) {
+            (StatusCode::NOT_FOUND, [error]) => Ok(error.reason == "playlistNotFound"),
+            (StatusCode::NOT_FOUND, _) => Ok(false),
+            (StatusCode::FORBIDDEN, [error]) if error.reason == "playlistItemsNotAccessible" => {
+                Ok(false)
+            }
+            _ => Err(api_error(status, &errors)),
+        }
+    }
+
     async fn playlist_pages<T: DeserializeOwned>(
         &self,
         endpoint: &str,
@@ -611,14 +635,22 @@ async fn json_response<T: DeserializeOwned>(response: reqwest::Response) -> Resu
     if status.is_success() {
         return Ok(response.json().await?);
     }
-    if status == StatusCode::UNAUTHORIZED {
+    Err(api_error(status, &error_reasons(response).await?))
+}
+
+async fn error_reasons(response: reqwest::Response) -> Result<Vec<ErrorReason>, ApiError> {
+    if response.status() == StatusCode::UNAUTHORIZED {
         return Err(ApiError::Unauthorized);
     }
-    let response = response.json::<ErrorResponse>().await.ok();
-    let reason = response
-        .as_ref()
-        .and_then(|response| response.error.errors.first())
-        .map(|error| error.reason.as_str());
+    Ok(response
+        .json::<ErrorResponse>()
+        .await
+        .map(|response| response.error.errors)
+        .unwrap_or_default())
+}
+
+fn api_error(status: StatusCode, errors: &[ErrorReason]) -> ApiError {
+    let reason = errors.first().map(|error| error.reason.as_str());
     let message = match (status, reason) {
         (_, Some("accessNotConfigured" | "serviceDisabled")) => {
             "Google Cloud プロジェクトで YouTube Data API v3 を有効にしてください。"
@@ -644,10 +676,7 @@ async fn json_response<T: DeserializeOwned>(response: reqwest::Response) -> Resu
         }
         _ => "YouTube API がリクエストを処理できませんでした。",
     };
-    Err(ApiError::new(format!(
-        "{message} (HTTP {})",
-        status.as_u16()
-    )))
+    ApiError::new(format!("{message} (HTTP {})", status.as_u16()))
 }
 
 pub(crate) async fn channel(client: &Client, access_token: &str) -> Result<Channel, ApiError> {
@@ -679,6 +708,16 @@ pub(crate) async fn owned_playlists(
     access_token: &str,
 ) -> Result<Vec<PlaylistChoice>, ApiError> {
     YouTube::new(client, access_token).owned_playlists().await
+}
+
+pub(crate) async fn confirm_playlist_deleted(
+    client: &Client,
+    access_token: &str,
+    playlist_id: &str,
+) -> Result<bool, ApiError> {
+    YouTube::new(client, access_token)
+        .confirm_playlist_deleted(playlist_id)
+        .await
 }
 
 pub(crate) async fn playlist(
@@ -908,6 +947,36 @@ mod tests {
                 assert!(tauri::async_runtime::block_on(api.owned_playlists()).is_err());
             },
         );
+    }
+
+    #[test]
+    fn playlist_deletion_requires_an_explicit_playlist_not_found_response() {
+        let error = |reason| json!({"error": {"errors": [{"reason": reason}]}});
+        let ambiguous =
+            json!({"error":{"errors":[{"reason":"playlistNotFound"},{"reason":"forbidden"}]}});
+        for (status, body, expected) in [
+            (404, error("playlistNotFound"), Some(true)),
+            (200, json!({"items": []}), Some(false)),
+            (403, error("playlistItemsNotAccessible"), Some(false)),
+            (404, error("videoNotFound"), Some(false)),
+            (404, json!({}), Some(false)),
+            (404, ambiguous, Some(false)),
+            (401, error("playlistNotFound"), None),
+            (403, error("quotaExceeded"), None),
+            (503, error("playlistNotFound"), None),
+        ] {
+            let requests = with_mock_api(vec![(status, body)], |api| {
+                let result = tauri::async_runtime::block_on(api.confirm_playlist_deleted("PL_a"));
+                assert_eq!(result.ok(), expected);
+            });
+            let request = &requests[0];
+            assert_eq!(request.method, "GET");
+            assert_eq!(request.url.path(), "/playlistItems");
+            assert_eq!(query(request, "playlistId"), "PL_a");
+            assert_eq!(query(request, "part"), "id");
+            assert_eq!(query(request, "maxResults"), "1");
+            assert_eq!(request.headers["authorization"], "Bearer test-token");
+        }
     }
 
     #[test]

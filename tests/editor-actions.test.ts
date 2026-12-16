@@ -23,6 +23,10 @@ const icon = (index: number, label: string) =>
   row(index).querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 const apply = () => row(0).querySelector<HTMLButtonElement>(".item-actions button:last-child")!;
 const generate = () => document.querySelector<HTMLButtonElement>("#generate-button")!.click();
+const choose = (index: number) =>
+  document.querySelectorAll<HTMLButtonElement>("#playlist-options button")[index]!.click();
+const template = () => [field("template-header").value, field("template-footer").value];
+const defaults = ["前の動画：{{PREV}}\n次の動画：{{NEXT}}", ""];
 let dialog: HTMLDialogElement;
 
 function edit(id: string, value: string) {
@@ -43,9 +47,22 @@ async function respond(action: "cancel" | "Esc" | "confirm") {
   await nextTurn();
 }
 
-beforeEach(async () => {
+function playlist(id: string) {
+  return {
+    id,
+    items: ["a", "b", "c", null].map((videoId, i) => ({
+      entryId: String(i),
+      videoId,
+      privacy: "public",
+      live: "video",
+      unavailableReason: videoId ? null : "取得不可",
+      metadata: { title: `動画${i + 1}`, description: `本文${i + 1}` },
+    })),
+  };
+}
+
+async function startEditor(channelId = "test", firstPlaylist = "list") {
   vi.resetModules();
-  localStorage.clear();
   document.documentElement.innerHTML = readFileSync("index.html", "utf8");
   dialog = document.querySelector("#confirm-dialog")!;
   dialog.showModal = () => {
@@ -56,23 +73,139 @@ beforeEach(async () => {
   };
   ipc
     .mockReset()
-    .mockResolvedValueOnce({ status: "connected", channel: { id: "test", title: "テスト" } })
-    .mockResolvedValueOnce([{ id: "list", title: "リスト" }])
-    .mockResolvedValueOnce({
-      id: "list",
-      items: ["a", "b", "c", null].map((videoId, i) => ({
-        entryId: String(i),
-        videoId,
-        privacy: "public",
-        live: "video",
-        unavailableReason: videoId ? null : "取得不可",
-        metadata: { title: `動画${i + 1}`, description: `本文${i + 1}` },
-      })),
-    });
+    .mockResolvedValueOnce({ status: "connected", channel: { id: channelId, title: "テスト" } })
+    .mockResolvedValueOnce([
+      { id: "list", title: "リスト" },
+      { id: "other", title: "リスト" },
+    ])
+    .mockResolvedValueOnce(playlist(firstPlaylist));
   await import("../src/main.js");
-  document.querySelector<HTMLButtonElement>("#playlist-options button")!.click();
+  await nextTurn();
+}
+
+beforeEach(async () => {
+  localStorage.clear();
+  await startEditor();
+  choose(0);
   await nextTurn();
   ipc.mockClear();
+});
+
+it("restores each same-name playlist's own template without generating or applying drafts", async () => {
+  edit("template-header", "冒頭 {{次の動画}}");
+  edit("template-footer", "末尾");
+  ipc.mockResolvedValueOnce(playlist("other"));
+  choose(1);
+  await nextTurn();
+  expect(template()).toEqual(defaults);
+  edit("template-header", "");
+  edit("draft-description-0", "未適用");
+
+  await startEditor("test", "other");
+  expect(ipc.mock.calls).toEqual([
+    ["restore_google"],
+    ["list_owned_playlists"],
+    ["load_playlist", { playlistId: "other" }],
+  ]);
+  expect(template()).toEqual(["", ""]);
+  expect(description(0)).toBe(original.description);
+
+  ipc.mockResolvedValueOnce(playlist("list"));
+  choose(0);
+  await nextTurn();
+  expect(template()).toEqual(["冒頭 {{NEXT}}", "末尾"]);
+  await startEditor();
+  expect(ipc).toHaveBeenLastCalledWith("load_playlist", { playlistId: "list" });
+  expect(template()).toEqual(["冒頭 {{NEXT}}", "末尾"]);
+  expect(description(0)).toBe(original.description);
+  expect(apply().disabled).toBe(true);
+  generate();
+  expect(description(0)).toBe("冒頭 https://youtu.be/b\n本文1\n末尾");
+});
+
+it("keeps selections and templates separate across channels with the same name", async () => {
+  edit("template-header", "元のチャンネル");
+  await startEditor("another-channel");
+  expect(ipc.mock.calls).toEqual([["restore_google"], ["list_owned_playlists"]]);
+  choose(0);
+  await nextTurn();
+  expect(template()).toEqual(defaults);
+  edit("template-header", "別のチャンネル");
+  await startEditor();
+  expect(template()).toEqual(["元のチャンネル", ""]);
+});
+
+it("warns on a failed save and protects edits until a later input succeeds", async () => {
+  edit("template-header", "A");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  edit("template-footer", "未保存");
+  write.mockRestore();
+  const warning = document.querySelector<HTMLElement>("#template-error")!;
+  expect(warning.hidden).toBe(false);
+  expect(warning.textContent).toContain("保存できませんでした");
+  choose(1);
+  checkDialog("プレイリストを切り替える", "切り替える");
+  await respond("Esc");
+  expect(template()).toEqual(["A", "未保存"]);
+  edit("template-footer", "再編集");
+  expect(warning.hidden).toBe(true);
+  await startEditor();
+  expect(template()).toEqual(["A", "再編集"]);
+});
+
+it("can edit B after remembering the switch fails without overwriting A", async () => {
+  edit("template-header", "A");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  ipc.mockResolvedValueOnce(playlist("other"));
+  choose(1);
+  await nextTurn();
+  write.mockRestore();
+  expect(document.querySelector("#notice")?.textContent).toContain("保存できませんでした");
+  edit("template-header", "B");
+  await startEditor();
+  expect(template()).toEqual(["A", ""]);
+  ipc.mockResolvedValueOnce(playlist("other"));
+  choose(1);
+  await nextTurn();
+  expect(template()).toEqual(["B", ""]);
+});
+
+it("preserves the selection, drafts and both templates on Esc and a failed switch", async () => {
+  ipc.mockResolvedValueOnce(playlist("other")).mockResolvedValueOnce(playlist("list"));
+  choose(1);
+  await nextTurn();
+  edit("template-header", "B");
+  choose(0);
+  await nextTurn();
+  edit("template-header", "A");
+  edit("draft-description-0", "編集中");
+  ipc.mockClear();
+  choose(1);
+  checkDialog("プレイリストを切り替える", "切り替える");
+  await respond("Esc");
+  expect(ipc).not.toHaveBeenCalled();
+  expect(template()).toEqual(["A", ""]);
+  expect(description(0)).toBe("編集中");
+
+  ipc.mockRejectedValueOnce("取得エラー");
+  choose(1);
+  await respond("confirm");
+  expect(document.querySelector("#notice")?.textContent).toContain("取得エラー");
+  expect(document.querySelector("#playlist-selection")?.textContent).toContain("(list)");
+  expect(template()).toEqual(["A", ""]);
+  expect(description(0)).toBe("編集中");
+  edit("template-footer", "続き");
+  await startEditor();
+  expect(ipc).toHaveBeenLastCalledWith("load_playlist", { playlistId: "list" });
+  expect(template()).toEqual(["A", "続き"]);
+  ipc.mockResolvedValueOnce(playlist("other"));
+  choose(1);
+  await nextTurn();
+  expect(template()).toEqual(["B", ""]);
 });
 
 it("opens only the selected video and provides the five icons in order", async () => {
