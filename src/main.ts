@@ -187,7 +187,6 @@ const playlistSearch = query<HTMLInputElement>("#playlist-search");
 const playlistOptions = query("#playlist-options");
 const playlistPickerStatus = query("#playlist-picker-status");
 const playlistRetry = query<HTMLButtonElement>("#playlist-retry");
-const playlistSelection = query("#playlist-selection");
 const finalSelect = query<HTMLSelectElement>("#final-video");
 const templateSettings = query<HTMLFieldSetElement>("#template-settings");
 const templateError = query("#template-error");
@@ -338,7 +337,7 @@ function refreshControls(): void {
   playlistPicker.disabled = busy || !channel;
   finalSelect.disabled = busy;
   templateSettings.disabled = busy || !channel || !playlist;
-  generateButton.disabled = busy || !drafts.size;
+  generateButton.disabled = templateSettings.disabled || !drafts.size;
   const pending = [...drafts.values()].filter(isChanged).length;
   const targets = eligible();
   const failed = targets.filter((draft) => draft.error).length;
@@ -1153,7 +1152,6 @@ function renderPlaylistChoices(): void {
   const items = playlistChoices.status === "ready" ? playlistChoices.items : [];
   const search = playlistSearch.value.trim().toLowerCase();
   const matches = items.filter(({ title }) => title.toLowerCase().includes(search));
-  const selected = items.find(({ id }) => id === playlist?.id);
   const titleCounts = new Map<string, number>();
   for (const { title } of items) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
   const isDuplicate = (title: string): boolean => (titleCounts.get(title) ?? 0) > 1;
@@ -1164,7 +1162,7 @@ function renderPlaylistChoices(): void {
   for (const choice of matches) {
     const option = button(choice.title, "secondary", () => void selectPlaylist(choice.id));
     if (isDuplicate(choice.title)) option.append(node("small", "", choice.id));
-    if (choice.id === selected?.id) {
+    if (choice.id === playlist?.id) {
       option.setAttribute("aria-current", "true");
       option.title = "選択中のプレイリストを再読み込み";
     }
@@ -1172,10 +1170,6 @@ function renderPlaylistChoices(): void {
     row.append(option);
     playlistOptions.append(row);
   }
-  playlistSelection.hidden = !selected;
-  playlistSelection.textContent = selected
-    ? `選択中 ${selected.title}${isDuplicate(selected.title) ? ` (${selected.id})` : ""}`
-    : "";
   playlistRetry.hidden = playlistChoices.status !== "error";
   playlistPickerStatus.classList.toggle("error", playlistChoices.status === "error");
   switch (playlistChoices.status) {

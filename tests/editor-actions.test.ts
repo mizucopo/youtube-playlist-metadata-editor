@@ -34,6 +34,12 @@ function edit(id: string, value: string) {
   field(id).dispatchEvent(new Event("input"));
 }
 
+function expectCurrentPlaylist(id: string) {
+  const current = document.querySelectorAll('#playlist-options button[aria-current="true"]');
+  expect(current).toHaveLength(1);
+  expect(current[0]!.textContent).toContain(id);
+}
+
 function checkDialog(title: string, action: string) {
   expect(dialog.open).toBe(true);
   expect(dialog.querySelector("h2")?.textContent).toBe(title);
@@ -176,11 +182,15 @@ it("can edit B after remembering the switch fails without overwriting A", async 
 
 it("preserves the selection, drafts and both templates on Esc and a failed switch", async () => {
   ipc.mockResolvedValueOnce(playlist("other")).mockResolvedValueOnce(playlist("list"));
+  expectCurrentPlaylist("list");
+  expect(document.querySelector("#playlist-picker")?.textContent).not.toContain("選択中");
   choose(1);
   await nextTurn();
+  expectCurrentPlaylist("other");
   edit("template-header", "B");
   choose(0);
   await nextTurn();
+  expectCurrentPlaylist("list");
   edit("template-header", "A");
   edit("draft-description-0", "編集中");
   ipc.mockClear();
@@ -188,6 +198,7 @@ it("preserves the selection, drafts and both templates on Esc and a failed switc
   checkDialog("プレイリストを切り替える", "切り替える");
   await respond("Esc");
   expect(ipc).not.toHaveBeenCalled();
+  expectCurrentPlaylist("list");
   expect(template()).toEqual(["A", ""]);
   expect(description(0)).toBe("編集中");
 
@@ -195,7 +206,7 @@ it("preserves the selection, drafts and both templates on Esc and a failed switc
   choose(1);
   await respond("confirm");
   expect(document.querySelector("#notice")?.textContent).toContain("取得エラー");
-  expect(document.querySelector("#playlist-selection")?.textContent).toContain("(list)");
+  expectCurrentPlaylist("list");
   expect(template()).toEqual(["A", ""]);
   expect(description(0)).toBe("編集中");
   edit("template-footer", "続き");
