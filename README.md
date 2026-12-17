@@ -31,16 +31,28 @@ ZIP を展開し、`.exe` を開きます。起動には Microsoft Edge WebView2
 
 ### Linux（x86_64）での起動
 
-Linux 版は Ubuntu 22.04 x86_64 でビルドしています。実行にはデスクトップセッションと WebKitGTK 4.1、GTK 3、D-Bus が必要です。Google への接続には、既定の Web ブラウザーと、GNOME Keyring などの Secret Service 対応の資格情報ストアが必要です。ログイン時にストアのロックを解除してください。
+Linux 版は Ubuntu 22.04 x86_64 でビルドしています。実行にはデスクトップセッションと WebKitGTK 4.1、GTK 3、D-Bus が必要です。Google への接続には、既定の Web ブラウザーと Secret Service 対応の資格情報ストアが必要です。
 
-Ubuntu 22.04 では、AppImage を自分が書き込めるフォルダーに保存し、`playlist-editor.AppImage` に名前を変えてから、そのフォルダーで次の手順を実行します。
+Ubuntu 22.04 では、次のコマンドで起動に必要なパッケージをインストールします。
 
 ```bash
 sudo apt update
 sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libdbus-1-3 xdg-utils libfuse2
+```
+
+- **Secret Service 対応のストアがある場合**は追加インストール不要です。ログイン中のデスクトップでストアのロックを解除してください。
+- **ストアがない場合**は、`sudo apt install gnome-keyring seahorse` で [GNOME Keyring](https://packages.ubuntu.com/en/jammy/gnome-keyring) と管理ツールをインストールし、デスクトップにログインし直します。
+
+  ログイン後に「パスワードと鍵」（`seahorse`）を開きます。既定のキーリング（通常は「ログイン」）の横に閉じた南京錠があれば、クリックして[ロックを解除](https://help.gnome.org/seahorse/keyring-unlock.html)します。キーリングがなければ「＋」からパスワード付きのキーリングを作成し、右クリックで既定に設定します。
+
+AppImage を自分が書き込めるフォルダーに保存し、`playlist-editor.AppImage` に名前を変えます。同じデスクトップセッションの端末から、保存先のフォルダーで次のコマンドを実行します。
+
+```bash
 chmod +x playlist-editor.AppImage
 ./playlist-editor.AppImage
 ```
+
+[Google に接続](#google-に接続)したら、「接続を解除」は押さずにアプリを通常終了し、再起動します。「ログイン中」に同じチャンネル名が表示されれば、接続の保存と復元は成功です。ストアのロックで復元できない場合は、ロックを解除して「復元を再試行」を押してください。
 
 ### Google に接続
 
