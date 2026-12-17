@@ -1,6 +1,6 @@
 [package]
 name = "youtube-playlist-metadata-editor"
-version = "3.2.1"
+version = "3.2.2"
 description = "YouTube Playlist Metadata Editor"
 authors = ["\u307f\u305a"]
 edition = "2024"
