@@ -39,7 +39,6 @@
             aria-label="所有プレイリスト"
             hidden
           ></ul>
-          <p id="playlist-selection" class="hint playlist-selection" role="status" hidden></p>
         </fieldset>
 
         <fieldset id="template-settings" class="settings-column" disabled>
@@ -53,11 +52,14 @@
           <textarea id="template-header" rows="3" placeholder="例：シリーズの紹介"></textarea>
           <label for="template-footer">フッター</label>
           <textarea id="template-footer" rows="3" placeholder="例：配信に関する注意事項"></textarea>
-          <p id="template-error" class="error" role="alert" hidden></p>
-          <div class="template-actions">
-            <button id="generate-button" class="secondary" type="button">全件の下書きを作成</button>
-          </div>
         </fieldset>
+
+        <div class="template-actions">
+          <p id="template-error" class="error" role="alert" hidden></p>
+          <button id="generate-button" class="secondary" type="button" disabled>
+            全件の下書きを作成
+          </button>
+        </div>
       </section>
 
       <div class="final-setting panel" id="final-setting" hidden>

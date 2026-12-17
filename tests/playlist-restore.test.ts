@@ -31,7 +31,7 @@ beforeEach(() => {
 });
 
 function expectUnselected() {
-  expect(document.querySelector<HTMLElement>("#playlist-selection")!.hidden).toBe(true);
+  expect(document.querySelector('#playlist-options button[aria-current="true"]')).toBeNull();
   expect(document.querySelector<HTMLTextAreaElement>("#template-header")!.value).toBe(
     defaultTemplate.header,
   );
