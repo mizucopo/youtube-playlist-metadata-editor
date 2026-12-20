@@ -21,6 +21,7 @@ import {
   rememberPlaylist,
   saveTemplate,
 } from "./lib/playlist-settings.js";
+import { mountGui } from "./lib/tauri-gui.js";
 import { startUpdater } from "./lib/updater.js";
 
 type Channel = { id: string; title: string };
@@ -122,7 +123,7 @@ function iconButton(label: string, icon: string, action: () => void) {
   const element = button("", "icon-button", action);
   element.setAttribute("aria-label", label);
   element.innerHTML = `
-    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"
          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       ${icon}
     </svg>`;
@@ -202,12 +203,11 @@ const credentialsForm = query<HTMLFormElement>("#credentials-form");
 const credentialsFile = query<HTMLInputElement>("#credentials-file");
 const credentialsError = query("#credentials-error");
 const connectButton = query<HTMLButtonElement>("#connect-button");
-const confirmDialog = query<HTMLDialogElement>("#confirm-dialog");
-
-async function showAppVersion(): Promise<void> {
-  const version = await getVersion().catch(() => null);
-  if (version) query("#app-version").textContent = `バージョン ${version}`;
-}
+const version = await getVersion().catch(() => "");
+const gui = mountGui({ main: query("main"), header: query(".intro"), version });
+if (!version) gui.versionBadge.remove();
+window.addEventListener("pagehide", () => gui.dispose(), { once: true });
+let confirmDialog: HTMLDialogElement | undefined;
 
 function displayNotice(message: string, error = false): void {
   notice.hidden = !message;
@@ -233,42 +233,29 @@ async function confirmAction(
   title: string,
   message: string,
   label: string,
-  details?: HTMLElement,
+  { details, danger = false }: { details?: HTMLElement; danger?: boolean } = {},
 ): Promise<boolean> {
-  if (confirmDialog.open) return false;
-  query("#confirm-title").textContent = title;
-  query("#confirm-message").textContent = message;
-  query("#confirm-details").replaceChildren(...(details ? [details] : []));
-  const confirmButton = query<HTMLButtonElement>("#confirm-button");
-  confirmButton.textContent = label;
-  confirmDialog.showModal();
-  query<HTMLButtonElement>('#confirm-dialog [value="cancel"]').focus();
-  refreshUpdater();
+  if (confirmDialog?.open) return false;
   return new Promise<boolean>((resolve) => {
-    const listeners = new AbortController();
-    const options = { signal: listeners.signal };
-    const finish = (confirmed: boolean): void => {
-      listeners.abort();
-      confirmDialog.close();
-      query("#confirm-details").replaceChildren();
-      resolve(confirmed);
-    };
-    confirmDialog.addEventListener(
-      "submit",
-      (event) => {
-        event.preventDefault();
-        finish(event.submitter === confirmButton);
-      },
-      options,
-    );
-    confirmDialog.addEventListener(
-      "cancel",
-      (event) => {
-        event.preventDefault();
-        finish(false);
-      },
-      options,
-    );
+    const dialog = gui.confirm({
+      title,
+      message,
+      confirmLabel: label,
+      danger,
+      onConfirm: () => resolve(true),
+    });
+    confirmDialog = dialog;
+    if (details) {
+      const comparison = node("div", "conflict-comparison");
+      comparison.append(details);
+      dialog.querySelector("footer")!.before(comparison);
+    }
+    dialog.addEventListener("close", () => {
+      if (confirmDialog === dialog) confirmDialog = undefined;
+      resolve(false);
+      refreshUpdater();
+    });
+    refreshUpdater();
   });
 }
 
@@ -846,7 +833,7 @@ function setGenerated(draft: Draft, result: GeneratedDescription): void {
 }
 
 async function generate(single?: Draft): Promise<void> {
-  if (busy || !playlist || confirmDialog.open) return;
+  if (busy || !playlist || confirmDialog?.open) return;
   const plans = [];
   let overwritten = 0;
   for (const draft of single ? [single] : drafts.values()) {
@@ -897,7 +884,7 @@ function resetDraft(draft: Draft): void {
 }
 
 async function refreshVideo(draft: Draft): Promise<void> {
-  if (busy || !playlist || confirmDialog.open) return;
+  if (busy || !playlist || confirmDialog?.open) return;
   markBusy(true);
   try {
     const latest = await invoke<Pick<PlaylistItem, "metadata" | "privacy" | "live">>(
@@ -991,7 +978,7 @@ async function applyIndividual(draft: Draft): Promise<ApplyResult | null> {
         "YouTube側で変更があります",
         "このアプリで編集した項目だけを下書きで上書きしますか？",
         "上書きして適用",
-        conflictTable(draft, expected, result.metadata),
+        { details: conflictTable(draft, expected, result.metadata) },
       ))
     )
       return null;
@@ -1252,7 +1239,7 @@ async function loadOwnedPlaylists(restoreLast = false): Promise<void> {
 }
 
 async function selectPlaylist(id: string): Promise<void> {
-  if (busy || !channel || confirmDialog.open) return;
+  if (busy || !channel || confirmDialog?.open) return;
   const account = channel;
   const reloading = id === playlist?.id;
   if (
@@ -1263,6 +1250,7 @@ async function selectPlaylist(id: string): Promise<void> {
         ? "読み込みが完了すると、保存できなかったテンプレートの編集と未適用の下書きは消去されます。"
         : "読み込みが完了すると未適用の下書きは消去されます。",
       reloading ? "再読み込み" : "切り替える",
+      { danger: true },
     ))
   )
     return;
@@ -1336,6 +1324,7 @@ async function toggleAccount(): Promise<void> {
       "Google の接続を解除",
       "Google Cloud プロジェクトへのアクセス許可を取り消します。未適用の下書きと最終回の設定を消去します。保存済みの概要欄テンプレートと前回の選択は端末に残ります。",
       "許可を取り消す",
+      { danger: true },
     ))
   )
     return;
@@ -1469,15 +1458,13 @@ const refreshUpdater = startUpdater(
     playlistChoices.status === "loading" ||
     checkingPlaylists !== null ||
     credentialsDialog.open ||
-    confirmDialog.open ||
+    confirmDialog?.open ||
     [...drafts.values()].some((draft) => isChanged(draft) || draft.conflict !== null) ||
     templateSaveFailed ||
     template.header !== loadedTemplate.header ||
     template.footer !== loadedTemplate.footer,
+  version ? { gui } : {},
 );
-for (const dialog of [confirmDialog, credentialsDialog]) {
-  dialog.addEventListener("close", refreshUpdater);
-}
+credentialsDialog.addEventListener("close", refreshUpdater);
 renderPlaylistChoices();
-void showAppVersion();
 void restoreGoogle();

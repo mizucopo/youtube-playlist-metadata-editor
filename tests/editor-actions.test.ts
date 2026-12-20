@@ -4,11 +4,13 @@ import { readFileSync } from "node:fs";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, it, vi } from "vitest";
+import { installDialogMethods } from "./dialog.js";
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "1.0.0" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/lib/updater.js", () => ({ startUpdater: () => vi.fn() }));
 
+installDialogMethods();
 const ipc = vi.mocked(invoke);
 const original = { title: "動画1", description: "本文1" };
 const latest = { title: "Studioのタイトル", description: "Studioの概要欄" };
@@ -27,7 +29,7 @@ const choose = (index: number) =>
   document.querySelectorAll<HTMLButtonElement>("#playlist-options button")[index]!.click();
 const template = () => [field("template-header").value, field("template-footer").value];
 const defaults = ["前の動画：{{PREV}}\n次の動画：{{NEXT}}", ""];
-let dialog: HTMLDialogElement;
+const dialog = () => document.querySelector<HTMLDialogElement>("dialog.gui-confirm[open]");
 
 function edit(id: string, value: string) {
   field(id).value = value;
@@ -41,15 +43,23 @@ function expectCurrentPlaylist(id: string) {
 }
 
 function checkDialog(title: string, action: string) {
-  expect(dialog.open).toBe(true);
-  expect(dialog.querySelector("h2")?.textContent).toBe(title);
-  expect(dialog.querySelector("#confirm-button")?.textContent).toBe(action);
-  expect(document.activeElement).toBe(dialog.querySelector('[value="cancel"]'));
+  const modal = dialog()!;
+  expect(modal.querySelector("h2")?.textContent).toBe(title);
+  const [cancel, confirm] = modal.querySelectorAll("button");
+  expect(cancel?.textContent).toBe("キャンセル");
+  expect(document.activeElement).toBe(cancel);
+  expect(confirm?.textContent).toBe(action);
 }
 
 async function respond(action: "cancel" | "Esc" | "confirm") {
-  if (action === "Esc") dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
-  else dialog.querySelector<HTMLButtonElement>(`[value="${action}"]`)!.click();
+  const modal = dialog()!;
+  if (action === "Esc") {
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    modal.querySelector("button")!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  } else {
+    modal.querySelectorAll("button")[action === "cancel" ? 0 : 1]!.click();
+  }
   await nextTurn();
 }
 
@@ -68,15 +78,9 @@ function playlist(id: string) {
 }
 
 async function startEditor(channelId = "test", firstPlaylist = "list") {
+  window.dispatchEvent(new Event("pagehide"));
   vi.resetModules();
   document.documentElement.innerHTML = readFileSync("index.html", "utf8");
-  dialog = document.querySelector("#confirm-dialog")!;
-  dialog.showModal = () => {
-    dialog.open = true;
-  };
-  dialog.close = () => {
-    dialog.open = false;
-  };
   ipc
     .mockReset()
     .mockResolvedValueOnce({ status: "connected", channel: { id: channelId, title: "テスト" } })
@@ -271,7 +275,7 @@ it.each(["Esc", "cancel"] as const)(
     edit("draft-description-2", "先頭\n本文3");
     generate();
     checkDialog("下書きを上書きしますか？", "上書きして作成");
-    expect(dialog.textContent).toMatch(/1\s*件/u);
+    expect(dialog()?.textContent).toMatch(/1\s*件/u);
     await respond(action);
     expect([0, 1, 2].map(description)).toEqual(["本文1", "手編集", "先頭\n本文3"]);
     generate();
@@ -280,7 +284,7 @@ it.each(["Esc", "cancel"] as const)(
     expect(field("draft-title-0").value).toBe("タイトルのみ");
     edit("template-header", "新しい先頭");
     generate();
-    expect(dialog.open).toBe(false);
+    expect(dialog()).toBeNull();
     expect(description(1)).toBe("新しい先頭\n本文2");
     expect(ipc).not.toHaveBeenCalled();
   },
@@ -303,7 +307,7 @@ it("refreshes one video once, keeping other drafts and recomputing links", async
   refresh.click();
   refresh.click();
   await nextTurn();
-  expect(dialog.open).toBe(false);
+  expect(dialog()).toBeNull();
   expect(ipc.mock.calls).toEqual([["refresh_video", { videoId: "a" }]]);
   expect(description(0)).toBe(latest.description);
   expect(field("draft-title-0").value).toBe(latest.title);
@@ -358,7 +362,7 @@ it("saves immediately on an unchanged baseline and leaves a failed read retryabl
   expect(description(0)).toBe("下書き");
   apply().click();
   await nextTurn();
-  expect(dialog.open).toBe(false);
+  expect(dialog()).toBeNull();
   expect(row(0).querySelector(".item-state")?.textContent).toBe("保存済み");
 });
 
@@ -370,9 +374,9 @@ it.each(["Esc", "cancel"] as const)(
     apply().click();
     await nextTurn();
     checkDialog("YouTube側で変更があります", "上書きして適用");
-    expect(dialog.textContent).toContain(latest.title);
-    expect(dialog.textContent).toContain(latest.description);
-    expect(dialog.textContent).toContain("下書き");
+    expect(dialog()?.textContent).toContain(latest.title);
+    expect(dialog()?.textContent).toContain(latest.description);
+    expect(dialog()?.textContent).toContain("下書き");
     await respond(action);
     expect(field("draft-title-0").value).toBe("下書き");
     expect(row(0).querySelector("h3")?.textContent).toBe(original.title);
@@ -398,8 +402,8 @@ it("requires fresh consent on a second change and preserves the remote-only titl
     draft: { ...latest, description: "編集中" },
   });
   checkDialog("YouTube側で変更があります", "上書きして適用");
-  expect(dialog.textContent).toContain(again.title);
-  expect(dialog.textContent).toContain("編集中");
+  expect(dialog()?.textContent).toContain(again.title);
+  expect(dialog()?.textContent).toContain("編集中");
   await respond("confirm");
   expect(ipc).toHaveBeenLastCalledWith("apply_video", {
     videoId: "a",
@@ -428,7 +432,7 @@ it("preserves remote-only descriptions on individual overwrite, keeping batch co
   ipc.mockResolvedValueOnce({ kind: "conflict", metadata: original });
   document.querySelector<HTMLButtonElement>("#apply-all-button")!.click();
   await respond("confirm");
-  expect(dialog.open).toBe(false);
+  expect(dialog()).toBeNull();
   expect(ipc).toHaveBeenLastCalledWith("apply_video", {
     videoId: "a",
     expected: { ...latest, title: "下書き" },
@@ -450,7 +454,7 @@ it("keeps a generated link visible but prevents publishing it after the target b
   expect(description(1)).toContain("youtu.be/a");
   expect(saveNext.disabled).toBe(true);
   icon(1, templateAction).click();
-  expect(dialog.open).toBe(false);
+  expect(dialog()).toBeNull();
   expect(description(1)).not.toContain("youtu.be/a");
   expect(saveNext.disabled).toBe(false);
 });
@@ -460,7 +464,7 @@ it("does not ask to discard a draft when every local edit is already on YouTube"
   ipc.mockResolvedValueOnce(refreshed);
   icon(0, refreshAction).click();
   await nextTurn();
-  expect(dialog.open).toBe(false);
+  expect(dialog()).toBeNull();
   expect(description(0)).toBe(latest.description);
   expect(apply().disabled).toBe(true);
 });
@@ -503,7 +507,7 @@ it("replaces the exact saved template when a link becomes private without stripp
   await nextTurn();
   icon(0, templateAction).click();
   icon(0, templateAction).click();
-  expect(dialog.open).toBe(false);
+  expect(dialog()).toBeNull();
   expect(description(0)).toBe("シリーズ\n次回はこちら ********\n本文1\nまた見てね ********");
   icon(0, refreshAction).click();
   await nextTurn();

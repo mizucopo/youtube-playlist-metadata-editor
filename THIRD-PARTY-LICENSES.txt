@@ -6,8 +6,8 @@ This file includes third-party license material for these distribution targets:
 - aarch64-pc-windows-msvc
 - aarch64-apple-darwin
 
-Rust crate inventory generated from the locked Cargo dependency graph with
-cargo-about 0.9.3, including ordinary and build dependencies.
+Rust crate inventory generated with cargo-about 0.9.3 and updated using
+cargo tree --locked for ordinary and build dependencies.
 Source: https://github.com/EmbarkStudios/cargo-about/releases/tag/0.9.3
 Individually archived crate source is available at the versioned crate links.
 The macOS security-framework notices come directly from the crate archives.
@@ -722,7 +722,6 @@ Apache-2.0 — Apache License 2.0
    limitations under the License.
 
 Apache-2.0 — Apache License 2.0
-- constant_time_eq 0.6.2: https://crates.io/crates/constant_time_eq/0.6.2
 - gethostname 1.1.0: https://crates.io/crates/gethostname/1.1.0
 - ring 0.17.14: https://crates.io/crates/ring/0.17.14
 
@@ -2420,9 +2419,7 @@ DEALINGS IN THE SOFTWARE.
 MIT — MIT License
 - cc 1.12.0: https://crates.io/crates/cc/1.12.0
 - cfg-if 1.0.5: https://crates.io/crates/cfg-if/1.0.5
-- filetime 0.2.30: https://crates.io/crates/filetime/0.2.30
 - find-msvc-tools 0.1.16: https://crates.io/crates/find-msvc-tools/0.1.16
-- openssl-probe 0.2.2: https://crates.io/crates/openssl-probe/0.2.2
 - pkg-config 0.3.34: https://crates.io/crates/pkg-config/0.3.34
 - socket2 0.6.5: https://crates.io/crates/socket2/0.6.5
 
@@ -2895,7 +2892,6 @@ DEALINGS IN THE SOFTWARE.
 
 MIT — MIT License
 - tempfile 3.27.0: https://crates.io/crates/tempfile/3.27.0
-- xattr 1.7.0: https://crates.io/crates/xattr/1.7.0
 
 Copyright (c) 2015 Steven Allen
 
@@ -3227,7 +3223,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 MIT — MIT License
 - hyper-rustls 0.27.10: https://crates.io/crates/hyper-rustls/0.27.10
 - rustls 0.23.46: https://crates.io/crates/rustls/0.23.46
-- rustls-native-certs 0.8.5: https://crates.io/crates/rustls-native-certs/0.8.5
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 
@@ -4996,11 +4991,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 MIT — MIT License
 - rand 0.8.8: https://crates.io/crates/rand/0.8.8
-- rand 0.9.5: https://crates.io/crates/rand/0.9.5
+- rand 0.10.4: https://crates.io/crates/rand/0.10.4
 - rand_chacha 0.3.1: https://crates.io/crates/rand_chacha/0.3.1
-- rand_chacha 0.9.0: https://crates.io/crates/rand_chacha/0.9.0
 - rand_core 0.6.4: https://crates.io/crates/rand_core/0.6.4
-- rand_core 0.9.5: https://crates.io/crates/rand_core/0.9.5
 
 Copyright 2018 Developers of the Rand project
 Copyright (c) 2014 The Rust Project Developers
@@ -5222,7 +5215,8 @@ MIT — MIT License
 - tauri-build 2.8.0: https://crates.io/crates/tauri-build/2.8.0
 - tauri-codegen 2.8.0: https://crates.io/crates/tauri-codegen/2.8.0
 - tauri-macros 2.8.0: https://crates.io/crates/tauri-macros/2.8.0
-- tauri-plugin-updater 2.14.1: https://crates.io/crates/tauri-plugin-updater/2.14.1
+- tauri-plugin-dialog 2.9.0: https://crates.io/crates/tauri-plugin-dialog/2.9.0
+- tauri-plugin-fs 2.8.0: https://crates.io/crates/tauri-plugin-fs/2.8.0
 - tauri-runtime 2.13.0: https://crates.io/crates/tauri-runtime/2.13.0
 - tauri-runtime-wry 2.13.0: https://crates.io/crates/tauri-runtime-wry/2.13.0
 - tauri-utils 2.11.0: https://crates.io/crates/tauri-utils/2.11.0
@@ -5987,7 +5981,6 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 MIT — MIT License
 - tokio 1.54.1: https://crates.io/crates/tokio/1.54.1
-- tokio-util 0.7.20: https://crates.io/crates/tokio-util/0.7.20
 
 MIT License
 
@@ -6177,8 +6170,6 @@ SOFTWARE.
 
 MIT — MIT License
 - rustc-hash 2.1.3: https://crates.io/crates/rustc-hash/2.1.3
-- rustversion 1.0.23: https://crates.io/crates/rustversion/1.0.23
-- typed-path 0.13.0: https://crates.io/crates/typed-path/0.13.0
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -6244,10 +6235,10 @@ MIT — MIT License
 - quote 1.0.47: https://crates.io/crates/quote/1.0.47
 - rustix 1.1.6: https://crates.io/crates/rustix/1.1.6
 - semver 1.0.28: https://crates.io/crates/semver/1.0.28
-- serde 1.0.229: https://crates.io/crates/serde/1.0.229
+- serde 1.0.230: https://crates.io/crates/serde/1.0.230
 - serde-untagged 0.1.9: https://crates.io/crates/serde-untagged/0.1.9
-- serde_core 1.0.229: https://crates.io/crates/serde_core/1.0.229
-- serde_derive 1.0.229: https://crates.io/crates/serde_derive/1.0.229
+- serde_core 1.0.230: https://crates.io/crates/serde_core/1.0.230
+- serde_derive 1.0.230: https://crates.io/crates/serde_derive/1.0.230
 - serde_derive_internals 0.29.1: https://crates.io/crates/serde_derive_internals/0.29.1
 - serde_json 1.0.157: https://crates.io/crates/serde_json/1.0.157
 - serde_path_to_error 0.1.20: https://crates.io/crates/serde_path_to_error/0.1.20
@@ -6472,7 +6463,6 @@ SOFTWARE.
 
 MIT — MIT License
 - tracing-core 0.1.36: https://crates.io/crates/tracing-core/0.1.36
-- zip 9.9.0: https://crates.io/crates/zip/9.9.0
 
 The MIT License (MIT)
 
@@ -8597,7 +8587,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 MIT — MIT License
 - nix 0.29.0: https://crates.io/crates/nix/0.29.0
-- nix 0.32.0: https://crates.io/crates/nix/0.32.0
 
 The MIT License (MIT)
 
@@ -8648,47 +8637,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 MIT — MIT License
-- minisign-verify 0.3.2: https://crates.io/crates/minisign-verify/0.3.2
+- rand_core 0.10.1: https://crates.io/crates/rand_core/0.10.1
 
-Copyright (c) 2019-2026 Frank Denis
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
---
-
-The sha512.rs, sha256.rs and slh_dsa.rs files in the src/crypto folder
-are covered by the license above.
-
-The other files in the src/crypto folder (blake2b.rs, cryptoutil.rs,
-curve25519.rs and ed25519.rs) are derived from the rust-crypto project:
-https://github.com/DaGenix/rust-crypto
-
-Original ISC license follows:
-
-Copyright (c) 2006-2009 Graydon Hoare
-Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2018-2026 The Rand Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -8715,63 +8666,11 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 MIT — MIT License
-- osakit 0.3.1: https://crates.io/crates/osakit/0.3.1
-
-Copyright (c) 2024 Marat Dulin
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-MIT — MIT License
-- reqwest 0.13.5: https://crates.io/crates/reqwest/0.13.5
-
-Copyright (c) 2016-2026 Sean McArthur
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-MIT — MIT License
-- rustls-platform-verifier 0.7.1: https://crates.io/crates/rustls-platform-verifier/0.7.1
+- rfd 0.18.0: https://crates.io/crates/rfd/0.18.0
 
 MIT License
 
-Copyright (c) 2022 1Password
+Copyright (c) 2022 Bartłomiej Maryńczak
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -8792,51 +8691,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 MIT — MIT License
-- schannel 0.1.31: https://crates.io/crates/schannel/0.1.31
-
-Copyright (c) 2015 steffengy
-Portions of `src/link.rs` copyright (c) Microsoft Corporation.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-MIT — MIT License
 - system-configuration 0.7.0: https://crates.io/crates/system-configuration/0.7.0
 - system-configuration-sys 0.6.0: https://crates.io/crates/system-configuration-sys/0.6.0
 
 Copyright (c) 2024 Mullvad VPN AB
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-MIT — MIT License
-- tar 0.4.46: https://crates.io/crates/tar/0.4.46
-
-Copyright (c) The tar-rs Project Contributors
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -8888,6 +8746,7 @@ MIT License
     SOFTWARE
 
 MIT — MIT License
+- chacha20 0.10.2: https://crates.io/crates/chacha20/0.10.2
 - zeroize_derive 1.5.0: https://crates.io/crates/zeroize_derive/1.5.0
 
 Copyright (c) 2019-2026 The RustCrypto Project Developers
@@ -8945,8 +8804,8 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 - objc2-exception-helper 0.1.1: https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md
 - objc2-foundation 0.3.2: https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
 - objc2-io-surface 0.3.2: https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
-- objc2-osa-kit 0.3.2: https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
 - objc2-quartz-core 0.3.2: https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
+- objc2-uniform-type-identifiers 0.3.2: https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
 - objc2-web-kit 0.3.2: https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
 
 # License
@@ -9824,48 +9683,13 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
-Frontend libraries
-==================
+Frontend library
+================
 
 @tauri-apps/api 2.13.0
 License selected: MIT
 Source: https://www.npmjs.com/package/@tauri-apps/api/v/2.13.0
 Original file: package/LICENSE-MIT
-
-@tauri-apps/plugin-updater 2.14.1
-License selected: MIT
-Source: https://www.npmjs.com/package/@tauri-apps/plugin-updater/v/2.14.1
-Original file: package/dist-js/index.js
-
-// Copyright 2019-2023 Tauri Programme within The Commons Conservancy
-// SPDX-License-Identifier: Apache-2.0
-// SPDX-License-Identifier: MIT
-
-Original file: package/LICENSE.spdx
-
-SPDXVersion: SPDX-2.1
-DataLicense: CC0-1.0
-PackageName: tauri
-DataFormat: SPDXRef-1
-PackageSupplier: Organization: The Tauri Programme in the Commons Conservancy
-PackageHomePage: https://tauri.app
-PackageLicenseDeclared: Apache-2.0
-PackageLicenseDeclared: MIT
-PackageCopyrightText: 2019-2022, The Tauri Programme in the Commons Conservancy
-PackageSummary: <text>Tauri is a rust project that enables developers to make secure
-and small desktop applications using a web frontend.
-                </text>
-PackageComment: <text>The package includes the following libraries; see
-Relationship information.
-                </text>
-Created: 2019-05-20T09:00:00Z
-PackageDownloadLocation: git://github.com/tauri-apps/tauri
-PackageDownloadLocation: git+https://github.com/tauri-apps/tauri.git
-PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
-Creator: Person: Daniel Thompson-Yvetot
-
-MIT license text shared by both frontend libraries
-Updater source: https://github.com/tauri-apps/plugins-workspace/blob/128190689dbe59b59d344e01bf07b00862aa3791/plugins/updater/LICENSE_MIT
 
 MIT License
 

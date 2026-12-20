@@ -8,14 +8,14 @@ YouTubeのプレイリストを起点に動画・ライブのタイトルと概�
 <a name="旧識別子の配布版203などからの切り替え"></a>
 2.0.3 以前の配布版をお使いの方は、更新前に[旧識別子からの移行ガイド](docs/identifier-migration.md)をご確認ください。
 
-公開版は [GitHub Releases](https://github.com/mizucopo/youtube-playlist-metadata-editor/releases) の Assets から、利用する端末に合うファイルをダウンロードしてください。
+[最新安定版の Assets](https://github.com/mizucopo/youtube-playlist-metadata-editor/releases/latest) から、端末に合う製品 ZIP をダウンロードし、新しいフォルダーに展開してください。「Source code」にはアプリが入っていません。
 
-| 端末と起動手順                          | ファイル名の末尾         |
-| --------------------------------------- | ------------------------ |
-| [Mac（Apple Silicon）](#macos-での起動) | `-macos-arm64.zip`       |
-| [Windows（x64）](#windows-での起動)     | `-windows-x64.zip`       |
-| [Windows（ARM64）](#windows-での起動)   | `-windows-arm64.zip`     |
-| [Linux（x86_64）](#linuxx86_64での起動) | `-linux-x86_64.AppImage` |
+| 端末と起動手順                          | ファイル名の末尾     |
+| --------------------------------------- | -------------------- |
+| [Mac（Apple Silicon）](#macos-での起動) | `-macos-arm64.zip`   |
+| [Windows（x64）](#windows-での起動)     | `-windows-x64.zip`   |
+| [Windows（ARM64）](#windows-での起動)   | `-windows-arm64.zip` |
+| [Linux（x86_64）](#linuxx86_64での起動) | `-linux-x86_64.zip`  |
 
 ## 起動と Google 接続
 
@@ -45,7 +45,7 @@ sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libdbus-1-3 xdg-utils libfuse2
 
   ログイン後に「パスワードと鍵」（`seahorse`）を開きます。既定のキーリング（通常は「ログイン」）の横に閉じた南京錠があれば、クリックして[ロックを解除](https://help.gnome.org/seahorse/keyring-unlock.html)します。キーリングがなければ「＋」からパスワード付きのキーリングを作成し、右クリックで既定に設定します。
 
-AppImage を自分が書き込めるフォルダーに保存し、`playlist-editor.AppImage` に名前を変えます。同じデスクトップセッションの端末から、保存先のフォルダーで次のコマンドを実行します。
+ZIP 内の AppImage を自分が書き込めるフォルダーに展開し、`playlist-editor.AppImage` に名前を変えます。同じデスクトップセッションの端末から、保存先のフォルダーで次のコマンドを実行します。
 
 ```bash
 chmod +x playlist-editor.AppImage
@@ -110,10 +110,20 @@ Google 接続を解除しても、テンプレートとチャンネルごとの�
 
 ## バージョンの確認と更新
 
-起動中のバージョンは、メイン画面の一番下の右側に表示されます。オフラインでも、Google に接続する前でも確認できます。
+### 旧版からの初回更新
 
-macOS ARM64 と Linux x86_64（AppImage）の対応版では、起動時に新しい安定版を確認します。未適用の下書きやテンプレートの編集がある間は案内を保留します。「更新して再起動」を選ぶと署名を確認して更新します。「あとで」や「このバージョンはスキップ」も選べます。Windows とアプリ内更新に対応していない旧版は手動で更新してください。
+「更新して再起動」を使っていた macOS・Linux 版では新しい配布方式の更新を検出できません。Windows も含め、初回は[ダウンロード](#ダウンロード)の手順で製品 ZIP を取得してください。Homebrew で導入した場合は引き続き Homebrew から更新できます。
+
+未適用の下書きは終了時に消えます。残したい内容をテキストファイルなどにコピーしてから旧版を終了し、展開先のアプリ（Mac は `.app`、Windows は `.exe`、Linux は `.AppImage`）を起動します。画面右下のバージョンと、設定が引き継がれたことを確認してください。
+
+### アプリから更新を確認する
+
+起動時に新しい安定版を確認します。未適用の下書きやテンプレートの編集がある間は案内を保留します。Google への接続は不要です。
+
+手動で確認するには、メイン画面の右下にあるバージョンをクリックするか、Tab キーで選んで Enter または Space を押します。「あとで」または Esc で案内を閉じられます。「このバージョンはスキップ」を選んだ版も手動で確認できます。
+
+「ダウンロード」を押し、製品 ZIP の保存先を選びます。保存後は上記と同じ手順で展開して起動してください。アプリの置き換えや再起動は自動では行いません。[更新画面の詳しい操作](docs/tauri-updater.md)
 
 ## ソースからの起動
 
-ソースから起動する場合は、[.node-version](.node-version) と [rust-toolchain.toml](rust-toolchain.toml) の指定および OS ごとの開発依存を用意し、`npm install` と `npm run tauri dev` を実行します。[Tauri の前提条件](https://v2.tauri.app/start/prerequisites/)
+ソースから起動する場合は、[.node-version](.node-version) と [rust-toolchain.toml](rust-toolchain.toml) の指定および OS ごとの開発依存を用意し、`npm ci` と `npm run tauri -- dev` を実行します。[Tauri の前提条件](https://v2.tauri.app/start/prerequisites/)

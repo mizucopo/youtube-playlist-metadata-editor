@@ -1,17 +1,7 @@
+/* Preserve the editor's rem-based field and row geometry. */
 :root {
-  color: #182340;
-  background: #f3f6fb;
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic", sans-serif;
-  font-synthesis: none;
   font-size: 15px;
-  line-height: 1.5;
-  --ink: #182340;
-  --muted: #536383;
-  --border: #d7e0ef;
-  --blue: #2c53cb;
   --pale-blue: #e8eeff;
-  --white: #fff;
 }
 
 * {
@@ -24,6 +14,7 @@
 
 body {
   margin: 0;
+  background: var(--gui-surface);
 }
 
 h1,
@@ -33,18 +24,8 @@ p {
   margin: 0;
 }
 
-h1 {
-  font-size: clamp(1.45rem, 3vw, 2rem);
-  letter-spacing: -0.04em;
-  line-height: 1.3;
-}
-
-h2 {
-  font-size: 1.22rem;
-}
-
 h3 {
-  font-size: 1rem;
+  font-size: var(--gui-body);
   overflow-wrap: anywhere;
 }
 
@@ -63,38 +44,39 @@ summary {
   outline-offset: 3px;
 }
 
-button {
+:where(.app-shell) button {
   border: 1px solid transparent;
   border-radius: 8px;
   padding: 0.58rem 0.84rem;
-  color: var(--white);
-  background: var(--blue);
+  color: var(--gui-on-color);
+  background: var(--gui-primary);
   font-weight: 700;
   cursor: pointer;
 }
 
-button:hover:not(:disabled) {
-  filter: brightness(0.9);
+:where(.app-shell) button:where(:hover:enabled) {
+  background: var(--gui-primary-hover);
 }
 
-button:disabled {
-  color: #54627b;
-  background: #e8edf5;
+:is(.secondary, .text-button):hover:enabled {
+  color: var(--gui-primary-hover);
+  text-decoration: underline;
+}
+
+:where(.app-shell) button:disabled {
+  color: var(--gui-disabled);
+  background: var(--gui-surface);
   cursor: default;
 }
 
 .secondary {
-  color: #2147a7;
+  color: var(--gui-primary);
   background: var(--pale-blue);
-}
-
-.primary-alt {
-  background: #203a8e;
 }
 
 .text-button {
   padding: 0.25rem 0.4rem;
-  color: #234cab;
+  color: var(--gui-primary);
   background: transparent;
 }
 
@@ -108,22 +90,22 @@ select,
 textarea {
   min-width: 0;
   width: 100%;
-  border: 1px solid #c8d3e8;
+  border: 1px solid var(--gui-control-line);
   border-radius: 7px;
   padding: 0.48rem 0.62rem;
-  background: var(--white);
-  color: var(--ink);
+  background: var(--gui-background);
+  color: var(--gui-text);
 }
 
 input::placeholder {
-  color: #65728b;
+  color: var(--gui-muted);
 }
 
 label,
 legend,
 .field-label {
   display: block;
-  font-size: 0.88rem;
+  font-size: var(--gui-control);
   font-weight: 750;
 }
 
@@ -138,17 +120,14 @@ legend {
   padding: 0;
 }
 
-.app-shell {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
+.app-shell.gui-main {
+  gap: 0;
   /* Keep the layout within the window's normal resize limit, even when maximized. */
   max-width: 1440px;
   padding: 1.45rem clamp(1.25rem, 3.1vw, 3rem) 1.5rem;
   margin: 0 auto;
 }
 
-.intro,
 .account,
 .template-actions,
 .final-setting,
@@ -157,10 +136,9 @@ legend {
 .list-actions,
 .item-header,
 .item-identity,
-.item-actions,
-.dialog-actions {
+.item-actions {
   display: flex;
-  gap: 0.65rem;
+  gap: var(--gui-gap);
   align-items: center;
 }
 
@@ -170,15 +148,15 @@ legend {
   justify-content: space-between;
 }
 
-.intro {
-  margin-bottom: 1rem;
+.intro.gui-header {
+  margin-bottom: var(--gui-space);
 }
 
 .intro p,
 .hint,
 .footer {
-  color: var(--muted);
-  font-size: 0.88rem;
+  color: var(--gui-muted);
+  font-size: var(--gui-note);
 }
 
 .intro p {
@@ -190,11 +168,10 @@ legend {
 }
 
 .panel,
-.item,
-dialog {
-  border: 1px solid var(--border);
+.item {
+  border: 1px solid var(--gui-line);
   border-radius: 11px;
-  background: var(--white);
+  background: var(--gui-background);
 }
 
 .settings,
@@ -205,8 +182,13 @@ dialog {
 }
 
 .settings {
+  line-height: 1.5rem;
   row-gap: 0;
   padding: 0.9rem 1rem;
+}
+
+.settings :is(label, legend, .hint) {
+  line-height: 1.32rem;
 }
 
 .settings-column > label,
@@ -225,6 +207,7 @@ legend {
 }
 
 #playlist-picker {
+  grid-row: span 2;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -234,7 +217,7 @@ legend {
   display: grid;
   align-content: start;
   gap: 0.25rem;
-  /* Let the template fields size the shared grid row, regardless of the number of playlists. */
+  /* The fields and action on the right size both rows, regardless of playlist count. */
   height: 0;
   flex-grow: 1;
   width: 100%;
@@ -255,7 +238,7 @@ legend {
 }
 
 .playlist-options button[aria-current="true"] {
-  border-color: var(--blue);
+  border-color: var(--gui-primary);
   background: #d8e3ff;
 }
 
@@ -266,14 +249,14 @@ legend {
   right: 0.4rem;
   width: 0.3rem;
   height: 0.55rem;
-  border: solid var(--blue);
+  border: solid var(--gui-primary);
   border-width: 0 2px 2px 0;
   transform: translateY(-65%) rotate(45deg);
 }
 
 .playlist-options small {
   display: block;
-  color: var(--muted);
+  color: var(--gui-muted);
 }
 
 .template-variables {
@@ -288,7 +271,7 @@ legend {
 }
 
 .template-variables code {
-  color: #2147a7;
+  color: var(--gui-primary);
   background: var(--pale-blue);
   border-radius: 4px;
   padding: 0.08rem 0.28rem;
@@ -328,7 +311,7 @@ legend {
 
 .final-setting select {
   max-width: 22rem;
-  background: #f7f9ff;
+  background: var(--gui-surface);
 }
 
 .notice,
@@ -336,14 +319,14 @@ legend {
 .batch-result {
   margin-top: 0.72rem;
   padding: 0.55rem 0.7rem;
-  color: #25447e;
+  color: var(--gui-text);
   background: #e8efff;
   border-radius: 7px;
 }
 
 .error,
 .notice.error {
-  color: #8a2339;
+  color: var(--gui-error);
 }
 
 .notice.error,
@@ -365,9 +348,9 @@ legend {
   display: inline-block;
   border-radius: 6px;
   background: var(--pale-blue);
-  color: #224397;
+  color: var(--gui-primary);
   padding: 0.2rem 0.48rem;
-  font-size: 0.78rem;
+  font-size: var(--gui-note);
   font-weight: 750;
 }
 
@@ -375,31 +358,31 @@ legend {
 .chip.unlisted,
 .chip.private {
   background: #fff0d4;
-  color: #784d0c;
+  color: var(--gui-warning);
 }
 
 .chip.live {
   background: #fce4ef;
-  color: #922453;
+  color: var(--gui-error);
 }
 
 .chip.unknown {
   background: #e9edf4;
-  color: #485878;
+  color: var(--gui-muted);
 }
 
 .column-header {
   padding: 0.65rem 0.9rem;
   border-radius: 7px;
   background: #e8edf7;
-  color: #475878;
-  font-size: 0.85rem;
+  color: var(--gui-muted);
+  font-size: var(--gui-note);
   margin: 0.7rem 0 0.48rem;
 }
 
 .column-header strong {
   margin-right: 0.4rem;
-  font-size: 0.95rem;
+  font-size: var(--gui-note);
 }
 
 .items {
@@ -413,11 +396,12 @@ legend {
 
 .item-header {
   padding: 0.47rem 0.75rem;
-  background: #f7f9fd;
-  border-bottom: 1px solid var(--border);
+  background: var(--gui-surface);
+  border-bottom: 1px solid var(--gui-line);
 }
 
 .item-identity {
+  flex-wrap: wrap;
   min-width: 0;
   gap: 0.42rem;
 }
@@ -428,7 +412,7 @@ legend {
 }
 
 .position {
-  color: var(--muted);
+  color: var(--gui-muted);
   font-variant-numeric: tabular-nums;
   min-width: 1.35rem;
 }
@@ -436,16 +420,16 @@ legend {
 .item-state {
   min-width: 4em;
   text-align: right;
-  color: var(--muted);
-  font-size: 0.84rem;
+  color: var(--gui-muted);
+  font-size: var(--gui-note);
 }
 
 .item-state.error {
-  color: #8a2339;
+  color: var(--gui-error);
 }
 
 .item-state.saved {
-  color: #1d684d;
+  color: var(--gui-success);
 }
 
 .item-body {
@@ -453,7 +437,7 @@ legend {
 }
 
 .draft-column {
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--gui-line);
   padding-left: 0.95rem;
 }
 
@@ -467,7 +451,7 @@ legend {
   position: absolute;
   inset-block: 0.65rem;
   left: 50%;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--gui-line);
 }
 
 .draft-footer {
@@ -476,7 +460,7 @@ legend {
 
 .field-label {
   margin-bottom: 0.17rem;
-  color: #475878;
+  color: var(--gui-muted);
 }
 
 .field-label:not(:first-child) {
@@ -488,9 +472,9 @@ legend {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   padding: 0.45rem 0.58rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--gui-line);
   border-radius: 7px;
-  background: #f1f4fa;
+  background: var(--gui-surface);
 }
 
 .description.original {
@@ -524,7 +508,7 @@ legend {
 
 .title-changed {
   border-color: #91a6f5 !important;
-  background: #f4f6ff !important;
+  background: var(--gui-surface) !important;
 }
 
 .item-actions {
@@ -538,7 +522,7 @@ legend {
 }
 
 .block-message {
-  font-size: 0.88rem;
+  font-size: var(--gui-note);
 }
 
 .block-message ul {
@@ -557,9 +541,9 @@ details.diff-details {
 
 summary {
   width: fit-content;
-  color: #284990;
+  color: var(--gui-primary);
   cursor: pointer;
-  font-size: 0.84rem;
+  font-size: var(--gui-note);
   font-weight: 700;
 }
 
@@ -568,7 +552,7 @@ summary {
 }
 
 .diff {
-  font-size: 0.87rem;
+  font-size: var(--gui-note);
 }
 
 .diff-line {
@@ -579,13 +563,13 @@ summary {
 
 .diff-line.removed,
 .diff-before .diff-line.replaced {
-  color: #8b1931;
+  color: var(--gui-error);
   background: #fce2e8;
 }
 
 .diff-line.added,
 .diff-after .diff-line.replaced {
-  color: #155c42;
+  color: var(--gui-success);
   background: #dcf3e8;
 }
 
@@ -600,7 +584,7 @@ summary {
 }
 
 .new-item .original {
-  background: var(--white);
+  background: var(--gui-background);
 }
 
 .new-item .field-label {
@@ -620,23 +604,28 @@ summary {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  width: 2rem;
-  height: 2rem;
+  width: var(--gui-icon-button);
+  height: var(--gui-icon-button);
   padding: 0;
-  color: var(--ink);
-  background: var(--white);
-  border-color: var(--border);
+  color: var(--gui-text);
+  background: var(--gui-background);
+  border-color: var(--gui-line);
   border-radius: 6px;
 }
 
+.icon-button svg {
+  width: var(--gui-icon);
+  height: var(--gui-icon);
+}
+
 .icon-button:is(:hover, :focus-visible):enabled {
-  filter: none;
+  color: var(--gui-primary);
   background: var(--pale-blue);
 }
 
 .copy-button.copied:enabled {
-  color: #1d684d;
-  background: var(--white);
+  color: var(--gui-success);
+  background: var(--gui-background);
 }
 
 .copy-button:not(.copied) .check-icon,
@@ -653,9 +642,9 @@ summary {
   width: max-content;
   padding: 0.3rem 0.55rem;
   border-radius: 5px;
-  background: var(--ink);
-  color: var(--white);
-  font-size: 0.8rem;
+  background: var(--gui-text);
+  color: var(--gui-on-color);
+  font-size: var(--gui-note);
   line-height: 1.4;
   pointer-events: none;
   visibility: hidden;
@@ -700,73 +689,49 @@ summary {
   margin-top: 0.75rem;
 }
 
-.app-version {
-  margin-top: auto;
-  padding-top: 0.75rem;
-  text-align: right;
-  white-space: nowrap;
+#credentials-dialog {
+  width: 30rem;
 }
 
-dialog {
-  width: min(90vw, 30rem);
-  padding: 1.2rem;
-  color: var(--ink);
-  box-shadow: 0 18px 70px #172d5e26;
+#credentials-dialog :is(label, .error) {
+  margin-top: var(--gui-space);
 }
 
-dialog::backdrop {
-  background: #19294955;
+#credentials-file {
+  margin-top: var(--gui-gap);
 }
 
-#confirm-dialog:has(#confirm-details:not(:empty)) {
-  width: min(90vw, 48rem);
+dialog.gui-confirm:has(.conflict-comparison) {
+  width: 48rem;
 }
 
-#confirm-details:not(:empty) {
-  margin-top: 1rem;
+.conflict-comparison {
+  margin-top: var(--gui-space);
   max-height: 48vh;
   overflow: auto;
 }
 
-#confirm-details table {
+.conflict-comparison table {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
   text-align: left;
 }
 
-#confirm-details :is(th, td) {
+.conflict-comparison :is(th, td) {
   padding: 0.5rem 0.7rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--gui-line);
   vertical-align: top;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
-#confirm-details th {
+.conflict-comparison th {
   background: var(--pale-blue);
-  font-size: 0.88rem;
-}
-
-dialog p,
-dialog label,
-.dialog-actions {
-  margin-top: 0.65rem;
-}
-
-dialog input {
-  margin-top: 0.3rem;
-}
-
-.dialog-actions {
-  justify-content: flex-end;
+  font-size: var(--gui-note);
 }
 
 @media (max-width: 760px) {
-  .item-identity {
-    flex-wrap: wrap;
-  }
-
   .video-actions {
     margin-left: 1.75rem;
   }
@@ -776,6 +741,7 @@ dialog input {
   }
 
   #playlist-picker {
+    grid-row: auto;
     margin-bottom: 1.1rem;
   }
 

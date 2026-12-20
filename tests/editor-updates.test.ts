@@ -6,28 +6,43 @@ import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, it, vi } from "vitest";
 import { rememberPlaylist, saveTemplate } from "../src/lib/playlist-settings.js";
 import { startUpdater } from "../src/lib/updater.js";
+import { installDialogMethods } from "./dialog.js";
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/lib/updater.js", () => ({ startUpdater: vi.fn() }));
 
+installDialogMethods();
 beforeEach(() => {
+  window.dispatchEvent(new Event("pagehide"));
   vi.resetModules();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   localStorage.clear();
   document.documentElement.innerHTML = readFileSync("index.html", "utf8");
   vi.mocked(startUpdater).mockReturnValue(vi.fn());
 });
 
-it("shows the running version without a playlist when Google is offline", async () => {
+it("allows a manual update check from the running version when Google is offline", async () => {
+  const updater =
+    await vi.importActual<typeof import("../src/lib/updater.js")>("../src/lib/updater.js");
+  vi.mocked(startUpdater).mockImplementationOnce(updater.startUpdater);
   vi.mocked(getVersion).mockResolvedValueOnce("4.5.6-beta.1");
-  vi.mocked(invoke).mockRejectedValueOnce(new Error("offline"));
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "check_update") return null;
+    throw new Error("offline");
+  });
   await import("../src/main.js");
 
-  const version = document.querySelector("#app-version");
-  expect(version?.textContent).toBe("バージョン 4.5.6-beta.1");
-  expect(version?.closest("[hidden]")).toBeNull();
+  const version = document.querySelector<HTMLButtonElement>(".gui-version button")!;
+  expect(version.textContent).toBe("v4.5.6-beta.1");
+  expect(version.getAttribute("aria-label")).toBe("新しいバージョンを確認 (v4.5.6-beta.1)");
+  expect(version.closest("[hidden]")).toBeNull();
   expect(document.querySelector("#account-retry")?.hasAttribute("hidden")).toBe(false);
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  version.click();
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("OK"));
+  expect(document.querySelector(".gui-notice")?.textContent).toContain("最新版を使用しています");
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "check_update")).toHaveLength(2);
 });
 
 it("keeps Google connection available if the version cannot be read", async () => {
@@ -35,7 +50,8 @@ it("keeps Google connection available if the version cannot be read", async () =
   vi.mocked(invoke).mockResolvedValueOnce({ status: "disconnected" });
   await import("../src/main.js");
 
-  expect(document.querySelector("#app-version")?.textContent).toBe("");
+  expect(document.querySelector(".gui-version")).toBeNull();
+  expect(startUpdater).toHaveBeenCalledOnce();
   expect(document.querySelector<HTMLButtonElement>("#account-button")?.disabled).toBe(false);
 });
 
@@ -88,7 +104,7 @@ it.each(["manual", "restored"])(
       expect(document.querySelector<HTMLTextAreaElement>("#template-header")!.value).toBe(
         "保存したヘッダー",
       );
-    expect(document.querySelector("#app-version")?.textContent).toBe("バージョン 4.5.6");
+    expect(document.querySelector(".gui-version")?.textContent).toBe("v4.5.6");
     for (const selector of [
       "#draft-title-0",
       "#draft-description-0",

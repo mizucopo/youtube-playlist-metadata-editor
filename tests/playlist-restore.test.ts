@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, it, vi } from "vitest";
+import { installDialogMethods } from "./dialog.js";
 import {
   defaultTemplate,
   lastPlaylistId,
@@ -16,6 +17,7 @@ vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "1.0.0" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/lib/updater.js", () => ({ startUpdater: () => vi.fn() }));
 
+installDialogMethods();
 const ipc = vi.mocked(invoke);
 const connected = { status: "connected", channel: { id: "mine", title: "チャンネル" } };
 const custom = { header: "冒頭", footer: "末尾" };
@@ -104,16 +106,11 @@ it("ignores deletion checks that complete after disconnect", async () => {
     .mockResolvedValueOnce([])
     .mockReturnValueOnce(pending)
     .mockResolvedValueOnce(undefined);
-  const dialog = document.querySelector<HTMLDialogElement>("#confirm-dialog")!;
-  dialog.showModal = () => {
-    dialog.open = true;
-  };
-  dialog.close = () => {
-    dialog.open = false;
-  };
   await import("../src/main.js");
   document.querySelector<HTMLButtonElement>("#account-button")!.click();
-  document.querySelector<HTMLButtonElement>("#confirm-button")!.click();
+  const revoke = document.querySelector<HTMLButtonElement>(".gui-confirm .gui-danger")!;
+  expect(revoke.textContent).toBe("許可を取り消す");
+  revoke.click();
   await nextTurn();
   expect(ipc).toHaveBeenLastCalledWith("disconnect_google");
   confirm(true);
