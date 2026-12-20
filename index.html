@@ -8,10 +8,10 @@
     <script type="module" src="/src/main.ts" defer></script>
   </head>
   <body>
-    <main class="app-shell">
-      <header class="intro">
+    <main class="gui-main app-shell">
+      <header class="gui-header intro">
         <div>
-          <h1>YouTube タイトル・概要欄の一括編集</h1>
+          <h1 class="gui-title">YouTube タイトル・概要欄の一括編集</h1>
           <p>プレイリスト順に動画・ライブを比較して編集します。</p>
         </div>
         <div class="account">
@@ -73,13 +73,13 @@
       <section class="playlist" id="playlist" aria-labelledby="playlist-title" hidden>
         <header class="list-header">
           <div class="list-heading">
-            <h2 id="playlist-title">プレイリスト内のコンテンツ</h2>
+            <h2 class="gui-heading" id="playlist-title">プレイリスト内のコンテンツ</h2>
             <span id="video-count" class="hint"></span>
           </div>
           <div class="list-actions">
             <span id="pending-count" class="chip pending"></span>
             <button id="retry-button" class="secondary" type="button" hidden></button>
-            <button id="apply-all-button" class="primary-alt" type="button"></button>
+            <button id="apply-all-button" type="button"></button>
           </div>
         </header>
         <p id="batch-result" class="hint batch-result" role="status" hidden></p>
@@ -91,36 +91,24 @@
         <div id="new-item"></div>
         <p class="hint footer">下書きを確認し、「適用」を押すと YouTube に保存します。</p>
       </section>
-
-      <p id="app-version" class="hint app-version"></p>
     </main>
 
-    <dialog id="credentials-dialog">
+    <dialog id="credentials-dialog" class="gui-dialog" aria-labelledby="credentials-title">
       <form id="credentials-form" method="dialog">
-        <h2>Google に接続</h2>
-        <p>
+        <h2 id="credentials-title" class="gui-heading">Google に接続</h2>
+        <p class="gui-message">
           Google Cloud で取得したデスクトップ アプリ用の OAuth クライアント JSON
           を選択してください。
         </p>
         <label for="credentials-file">OAuth クライアント JSON</label>
         <input type="file" id="credentials-file" accept=".json,application/json" required />
         <p class="error" id="credentials-error" role="alert" hidden></p>
-        <div class="dialog-actions">
-          <button id="cancel-connect" class="secondary" type="button">キャンセル</button>
-          <button id="connect-button" type="submit">ブラウザーで認証</button>
-        </div>
-      </form>
-    </dialog>
-
-    <dialog id="confirm-dialog" aria-labelledby="confirm-title">
-      <form method="dialog">
-        <h2 id="confirm-title"></h2>
-        <p id="confirm-message"></p>
-        <div id="confirm-details"></div>
-        <div class="dialog-actions">
-          <button class="secondary" value="cancel" autofocus>キャンセル</button>
-          <button id="confirm-button" value="confirm"></button>
-        </div>
+        <footer class="gui-actions">
+          <button id="cancel-connect" class="gui-button" type="button" autofocus>キャンセル</button>
+          <button id="connect-button" class="gui-button gui-primary" type="submit">
+            ブラウザーで認証
+          </button>
+        </footer>
       </form>
     </dialog>
   </body>
