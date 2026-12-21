@@ -659,3 +659,50 @@ it("submits only the joined section values during a batch save", async () => {
   });
   expect(document.querySelector("#pending-count")?.textContent).toBe("未適用 0 件");
 });
+
+it("reformats a header that already matched before saving a new footer", async () => {
+  edit("template-header", "{{NEXT}}");
+  edit("template-nextFormat", "次の動画\n{{URL}}");
+  edit("template-footer", "フッター");
+  const loaded = playlist("list");
+  const source = "次の動画\r\nhttps://youtu.be/b\r\n本文\r\n";
+  loaded.items[0]!.metadata.description = source;
+  ipc.mockResolvedValueOnce(loaded);
+  choose(0);
+  await nextTurn();
+  icon(0, templateAction).click();
+  const saved = { ...original, description: source + "\r\nフッター" };
+  ipc.mockResolvedValueOnce({ kind: "saved", metadata: saved });
+  apply().click();
+  await nextTurn();
+  expect(row(0).querySelector(".item-state")?.textContent).toBe("保存済み");
+  edit("template-nextFormat", "続き {{URL}}");
+  icon(0, templateAction).click();
+  expect(sections(0)).toEqual(["続き https://youtu.be/b", "本文\n", "フッター"]);
+  const draft = { ...original, description: "続き https://youtu.be/b\r\n本文\r\n\r\nフッター" };
+  ipc.mockResolvedValueOnce({ kind: "saved", metadata: draft });
+  apply().click();
+  await nextTurn();
+  expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+    videoId: "a",
+    individual: true,
+    expected: saved,
+    draft,
+  });
+});
+
+it("does not discard a second candidate in the body when a dedicated header was restored", async () => {
+  edit("template-header", "{{NEXT}}");
+  edit("template-nextFormat", "次の動画：{{URL}}");
+  const loaded = playlist("list");
+  const header = "次の動画：https://youtu.be/b";
+  const body = "本文\n次の動画：https://youtu.be/z";
+  loaded.items[0]!.metadata.description = header + "\n" + body;
+  ipc.mockResolvedValueOnce(loaded);
+  choose(0);
+  await nextTurn();
+  icon(0, templateAction).click();
+  expect(sections(0)).toEqual([header, body, ""]);
+  expect(row(0).textContent).toContain("候補が複数");
+  expect(apply().disabled).toBe(true);
+});

@@ -63,7 +63,7 @@ type Draft = {
   metadata: Metadata;
   sections: DescriptionSections | null;
   generated: GeneratedDescription | null;
-  savedTemplate: GeneratedDescription | null;
+  savedTemplate: Pick<GeneratedDescription, "description" | "template" | "sections"> | null;
   stale: boolean;
   warnings: string[];
   conflict: Metadata | null;
@@ -278,17 +278,18 @@ function isChanged(draft: Draft): boolean {
 
 // A format-only change can re-expand the links from the same known source.
 // Never infer an old template from similar text in a Studio edit.
-function templateSource(draft: Draft): string {
+function savedSections(draft: Draft, source: string): DescriptionSections | undefined {
   const saved = draft.savedTemplate;
   if (
     saved &&
-    saved.description === draft.item.metadata.description &&
+    saved.description === source &&
+    source === draft.item.metadata.description &&
     saved.template.header === template.header &&
     saved.template.footer === template.footer
   ) {
-    return saved.source;
+    return saved.sections;
   }
-  return draft.item.metadata.description;
+  return undefined;
 }
 
 function hasManualDescription(draft: Draft): boolean {
@@ -621,6 +622,17 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
     if (!draft.sections) {
       const { links, ambiguous } = draftLinks(playlist.items, draft);
       draft.sections = restoreSections(draft.metadata.description, template, links, ambiguous);
+      if (
+        !draft.savedTemplate &&
+        draft.metadata.description === metadata.description &&
+        (draft.sections.header.length || draft.sections.footer.length)
+      ) {
+        draft.savedTemplate = {
+          description: metadata.description,
+          template: { ...template },
+          sections: draft.sections,
+        };
+      }
     }
     for (const { key, field } of fields) {
       field.disabled = busy;
@@ -876,14 +888,14 @@ function draftLinks(items: PlaylistItem[], draft: Draft) {
 function preview(
   items: PlaylistItem[],
   draft: Draft,
-  source = templateSource(draft),
+  source = draft.item.metadata.description,
 ): GeneratedDescription {
   const { links, ambiguous } = draftLinks(items, draft);
   return {
     source,
-    manual: source !== templateSource(draft),
+    manual: source !== draft.item.metadata.description,
     template: { ...template },
-    ...generateDraft(source, template, links, ambiguous),
+    ...generateDraft(source, template, links, ambiguous, savedSections(draft, source)),
   };
 }
 

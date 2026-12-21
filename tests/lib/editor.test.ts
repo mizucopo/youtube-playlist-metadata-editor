@@ -220,6 +220,34 @@ describe("description template", () => {
     expect(ambiguous.warnings).toHaveLength(1);
   });
 
+  it.each([
+    ["前の動画：https://youtu.be/A\n本文", "前の動画：https://youtu.be/01\n本文", 0],
+    [
+      "前の動画：https://youtu.be/A\n前の動画：https://youtu.be/B\n本文",
+      "前の動画：https://youtu.be/A\n前の動画：https://youtu.be/B\n本文",
+      1,
+    ],
+  ] as const)(
+    "recognizes a dedicated heading moved into the format for %j",
+    (source, expected, warnings) => {
+      const template = { header: "{{PREV}}", footer: "", previousFormat: "前の動画：{{URL}}" };
+      const result = generateDescription(source, template, links);
+      expect(result.description).toBe(expected);
+      expect(result.warnings).toHaveLength(warnings);
+      expect(generateDescription(result.description, template, links)).toEqual(result);
+    },
+  );
+
+  it("removes a single old dedicated link on the finale when the heading is in the format", () => {
+    const template = { header: "", footer: "{{NEXT}}", nextFormat: "次の動画：{{URL}}" };
+    expect(
+      generateDescription("本文\n次の動画：https://youtu.be/03", template, {
+        ...links,
+        final: true,
+      }),
+    ).toEqual({ description: "本文", warnings: [] });
+  });
+
   it("updates only corresponding dedicated links and preserves non-link text", () => {
     const description = "前の動画：https://youtu.be/00\n本文\n次の動画：********";
     const template = { header: "次の動画：{{NEXT}}", footer: "" };

@@ -139,8 +139,8 @@ function matchBlocks(
   };
 }
 
-function linkValue(line: DescriptionLine, heading: string): string | undefined {
-  const match = /^(前の動画|次の動画)\s*[:：]\s*(\S+)$/u.exec(line.text.trim());
+function linkValue(text: string, heading: string): string | undefined {
+  const match = /^(前の動画|次の動画)\s*[:：]\s*(\S+)$/u.exec(text.trim());
   return match?.[1] === heading ? match[2] : undefined;
 }
 
@@ -187,7 +187,11 @@ function expandTemplate(template: DescriptionTemplate, links: PlaylistLinks, amb
     // Work on the template only. Text introduced by a format is always literal.
     const parts = line.text.split(/(\{\{PREV\}\}|\{\{NEXT\}\})/u);
     if (parts.length === 1) return [line];
-    const dedicatedRule = rules.find(({ heading, token }) => linkValue(line, heading) === token);
+    const dedicatedRule = rules.find(
+      ({ heading, token, format }) =>
+        linkValue(line.text, heading) === token ||
+        (line.text.trim() === token && linkValue(format ?? URL_TOKEN, heading) === URL_TOKEN),
+    );
     let text = "";
     let literal = parts[0] ?? "";
     for (let i = 1; i < parts.length; i += 2) {
@@ -240,9 +244,14 @@ export function generateDraft(
   template: DescriptionTemplate,
   links: PlaylistLinks,
   ambiguous: Ambiguity,
-) {
+  previous?: DescriptionSections,
+): { sections: DescriptionSections; description: string; warnings: string[] } {
   const warnings: string[] = [];
-  const source = descriptionLines(description);
+  // A known body may itself repeat the header or contain a single empty line.
+  // Do not try to split it again when reformatting an exact saved draft.
+  const source = previous
+    ? previous.body.map((line) => ({ ...line }))
+    : descriptionLines(description);
   const { header, footer, rules } = expandTemplate(template, links, ambiguous);
   const omitted = new Set<DescriptionLine>();
   const managed = new Set<DescriptionLine>();
@@ -251,19 +260,32 @@ export function generateDraft(
   }
 
   const keep = (line: DescriptionLine) => !omitted.has(line);
-  const blocks = () => matchBlocks(source.filter(keep), header.filter(keep), footer.filter(keep));
+  function blocks() {
+    const body = source.filter(keep);
+    const top = header.filter(keep);
+    const bottom = footer.filter(keep);
+    if (!previous) return matchBlocks(body, top, bottom);
+    const reuse = (old: DescriptionLine[], next: DescriptionLine[]) =>
+      old.length === next.length && old.every((line, i) => line.text === next[i]?.text)
+        ? old
+        : next;
+    return { header: reuse(previous.header, top), body, footer: reuse(previous.footer, bottom) };
+  }
   const initial = blocks();
   const body = new Set(initial.body);
   const additions = new Set([...initial.header, ...initial.footer]);
+  const candidates = previous ? [...previous.header, ...source, ...previous.footer] : source;
   for (const { heading, dedicated, url, varies } of rules) {
     if (!dedicated.size || varies) continue;
-    const matches = source.flatMap((line) => {
-      const value = linkValue(line, heading);
+    const matches = candidates.flatMap((line) => {
+      const value = linkValue(line.text, heading);
       return value && isVideoLink(value) ? [{ line, value }] : [];
     });
     // Repeated links inside exact template blocks are intentional. Never guess among others.
     if (!matches.some(({ line }) => body.has(line))) continue;
     if (matches.length > 1) {
+      // Compare all candidates in the original text before replacing any known block.
+      if (previous) return generateDraft(description, template, links, ambiguous);
       warnings.push(`概要欄に「${heading}」の候補が複数あります。該当行を確認してください。`);
       for (const line of dedicated) if (additions.has(line)) omitted.add(line);
     } else if (matches[0]) {
@@ -280,7 +302,7 @@ export function generateDraft(
   const sections = {
     ...result,
     body: result.body.filter((line) => !managed.has(line)),
-    ending: source[0]?.ending || "\n",
+    ending: previous?.ending || source[0]?.ending || "\n",
   };
   return { sections, description: joinSections(sections), warnings };
 }
