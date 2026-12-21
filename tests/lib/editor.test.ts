@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   descriptionDiff,
+  joinSections,
+  restoreSections,
+  sectionValue,
   generateDescription,
+  generateDraft,
   mergeDescription,
   normalizeTemplate,
   playlistLinks,
@@ -143,9 +147,163 @@ describe("description template", () => {
     const description = "前の動画：別のシリーズ\n次の動画：https://youtu.be/03 の補足";
     const result = generateDescription(description, template, { ...noLinks, final: true });
     expect(result).toEqual({
-      description: `前の動画：お知らせ  です。\n${description}\n次回  のお知らせ`,
+      description: `前の動画：お知らせ です。\n${description}\n次回 のお知らせ`,
       warnings: [],
     });
+  });
+
+  it.each([
+    ["{{PREV}}", ""],
+    ["{{PREV}} bbbb", "bbbb\n"],
+    ["  {{PREV}} bbbb  ", "  bbbb  \n"],
+    ["aaa {{PREV}} bbb", "aaa bbb\n"],
+    ["aaa {{PREV}}", "aaa\n"],
+    ["  {{PREV}} {{前の動画}}  ", ""],
+    ["{{PREV}} {{NEXT}}", "次の動画 https://youtu.be/03\n"],
+  ])("removes only the missing link and redundant separators in %s", (line, prefix) => {
+    const template = {
+      header: line + "\n{{次の動画}}",
+      footer: "",
+      previousFormat: "前の動画\n{{URL}}",
+      nextFormat: "次の動画 {{URL}}",
+    };
+    expect(generateDescription("", template, { ...links, previous: null }).description).toBe(
+      prefix + "次の動画 https://youtu.be/03",
+    );
+  });
+
+  it("keeps literal format text, line breaks, repeated URLs and intentional blank lines", () => {
+    const template = {
+      header: "  紹介  \n\n{{PREV}}\n{{NEXT}}",
+      footer: "最後 {{NEXT}}",
+      previousFormat: "前\n\n{{URL}}\n",
+      nextFormat: "次 {{URL}}\n{{URL}} {{PREV}}",
+    };
+    const first = "  紹介  \n\n前\n\nhttps://youtu.be/01\n";
+    const next = "次 https://youtu.be/03\nhttps://youtu.be/03 {{PREV}}";
+    const result = generateDescription("本文", template, links);
+    expect(result.description).toBe(first + "\n" + next + "\n本文\n最後 " + next);
+    expect(generateDescription(result.description, template, links)).toEqual(result);
+    expect(generateDescription("本文", template, { ...links, final: true }).description).toBe(
+      first + "\n本文\n最後",
+    );
+  });
+
+  it("keeps the available format's trailing line breaks beside a missing token", () => {
+    const template = { header: "{{PREV}} {{NEXT}}", footer: "", previousFormat: "前\n{{URL}}\n\n" };
+    expect(generateDescription("", template, { ...links, final: true }).description).toBe(
+      "前\nhttps://youtu.be/01\n\n",
+    );
+  });
+
+  it.each([
+    ["冒頭\r\n\n末尾", "冒頭", "末尾", ""],
+    ["冒頭\n途中\r\n末尾", "冒頭", "末尾", "途中"],
+    ["冒頭\n共通\n末尾", "冒頭\n共通", "共通\n末尾", "冒頭\n共通\n末尾"],
+    ["冒頭\n\n末尾\n", "冒頭", "末尾", "\n末尾\n"],
+  ])("round-trips the exact original boundaries of %j", (source, header, footer, body) => {
+    const sections = restoreSections(source, { header, footer }, links, {
+      previous: false,
+      next: false,
+    });
+    expect(sectionValue(sections, "body")).toBe(body);
+    expect(joinSections(sections)).toBe(source);
+  });
+
+  it("keeps ambiguous directions out of formatted links and preserves candidate warnings", () => {
+    const template = { ...linkTemplate, previousFormat: "前\n{{URL}}", nextFormat: "次 {{URL}}" };
+    const source = "前の動画：https://youtu.be/A\n前の動画：https://youtu.be/B";
+    const result = generateDescription(source, template, links);
+    expect(result.description).toBe(source + "\n次の動画：次 https://youtu.be/03");
+    expect(result.warnings).toHaveLength(1);
+    const ambiguous = generateDescription("本文", template, links, { previous: true, next: false });
+    expect(ambiguous.description).toBe("本文\n次の動画：次 https://youtu.be/03");
+    expect(ambiguous.warnings).toHaveLength(1);
+  });
+
+  it.each([
+    ["前の動画：https://youtu.be/A\n本文", "前の動画：https://youtu.be/01\n本文", 0],
+    [
+      "前の動画：https://youtu.be/A\n前の動画：https://youtu.be/B\n本文",
+      "前の動画：https://youtu.be/A\n前の動画：https://youtu.be/B\n本文",
+      1,
+    ],
+  ] as const)(
+    "recognizes a dedicated heading moved into the format for %j",
+    (source, expected, warnings) => {
+      const template = { header: "{{PREV}}", footer: "", previousFormat: "前の動画：{{URL}}" };
+      const result = generateDescription(source, template, links);
+      expect(result.description).toBe(expected);
+      expect(result.warnings).toHaveLength(warnings);
+      expect(generateDescription(result.description, template, links)).toEqual(result);
+    },
+  );
+
+  it("removes a single old dedicated link on the finale when the heading is in the format", () => {
+    const template = { header: "", footer: "{{NEXT}}", nextFormat: "次の動画：{{URL}}" };
+    expect(
+      generateDescription("本文\n次の動画：https://youtu.be/03", template, {
+        ...links,
+        final: true,
+      }),
+    ).toEqual({ description: "本文", warnings: [] });
+  });
+
+  it.each(["header", "footer"] as const)(
+    "matches the rest of the %s after updating a dedicated link",
+    (key) => {
+      const block = "紹介\n次の動画：{{NEXT}}";
+      const template = { header: "冒頭", footer: "末尾", [key]: block };
+      const previous = "紹介\n次の動画：********";
+      const source = key === "header" ? previous + "\n本文\n末尾" : "冒頭\n本文\n" + previous;
+      const ambiguous = { previous: false, next: false };
+      const restored = restoreSections(source, template, links, ambiguous);
+      const result = generateDraft(source, template, links, ambiguous, restored);
+      expect(result.description).toBe(source.replace("********", "https://youtu.be/03"));
+      expect(sectionValue(result.sections, "body")).toBe("本文");
+      expect(result.warnings).toEqual([]);
+    },
+  );
+
+  it.each(["header", "footer"] as const)(
+    "retains the known %s when candidates for the other direction are ambiguous",
+    (edge) => {
+      const template = {
+        header: "前の動画：{{PREV}}",
+        footer: "前の動画：{{PREV}}",
+        [edge]: "{{NEXT}}",
+        nextFormat: "次の動画\n{{URL}}",
+      };
+      const body = "前の動画：https://youtu.be/A\r\n本文\r\n前の動画：https://youtu.be/B";
+      const old = "次の動画\r\nhttps://youtu.be/03";
+      const source = edge === "header" ? old + "\r\n" + body : body + "\r\n" + old;
+      const ambiguous = { previous: false, next: false };
+      const restored = restoreSections(source, template, links, ambiguous);
+      const updated = { ...template, nextFormat: "続き {{URL}}" };
+      const result = generateDraft(source, updated, links, ambiguous, restored);
+      expect(result.description).toBe(source.replace(old, "続き https://youtu.be/03"));
+      expect(result.warnings).toHaveLength(1);
+      expect(result.warnings[0]).toContain("前の動画");
+      expect(sectionValue(result.sections, "body")).toBe(body.replaceAll("\r\n", "\n"));
+    },
+  );
+
+  it("keeps disputed links from a previously matched block and the body on a format change", () => {
+    const template = {
+      header: "前の動画：{{PREV}}\n{{NEXT}}",
+      footer: "",
+      nextFormat: "次の動画\n{{URL}}",
+    };
+    const source =
+      "前の動画：https://youtu.be/01\n次の動画\nhttps://youtu.be/03\n本文\n前の動画：https://youtu.be/B";
+    const ambiguous = { previous: false, next: false };
+    const restored = restoreSections(source, template, links, ambiguous);
+    const updated = { ...template, nextFormat: "続き {{URL}}" };
+    const result = generateDraft(source, updated, links, ambiguous, restored);
+    expect(result.description).toBe(
+      "続き https://youtu.be/03\n前の動画：https://youtu.be/01\n本文\n前の動画：https://youtu.be/B",
+    );
+    expect(result.warnings).toHaveLength(1);
   });
 
   it("updates only corresponding dedicated links and preserves non-link text", () => {
@@ -200,7 +358,7 @@ describe("description template", () => {
     const source = "本文\n前の動画：https://youtu.be/older";
     const result = generateDescription(source, template, links, ambiguous);
     expect(result.description).toBe(
-      `前  / 次 https://youtu.be/03\n${source}\n次の動画：https://youtu.be/03`,
+      `前 / 次 https://youtu.be/03\n${source}\n次の動画：https://youtu.be/03`,
     );
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain("同じ動画");

@@ -19,7 +19,9 @@ const templateAction = "この動画にテンプレートを反映";
 const refreshAction = "YouTubeから最新情報を取得";
 const field = (id: string) =>
   document.querySelector<HTMLInputElement | HTMLTextAreaElement>("#" + id)!;
-const description = (index: number) => field("draft-description-" + index).value;
+const sections = (index: number) =>
+  Array.from(row(index).querySelectorAll("textarea"), (el) => el.value);
+const description = (index: number) => sections(index).filter(Boolean).join("\n");
 const row = (index: number) => document.querySelectorAll("#playlist-items article")[index]!;
 const icon = (index: number, label: string) =>
   row(index).querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
@@ -109,7 +111,7 @@ it("restores each same-name playlist's own template without generating or applyi
   await nextTurn();
   expect(template()).toEqual(defaults);
   edit("template-header", "");
-  edit("draft-description-0", "未適用");
+  edit("draft-body-0", "未適用");
 
   await startEditor("test", "other");
   expect(ipc.mock.calls).toEqual([
@@ -196,7 +198,7 @@ it("preserves the selection, drafts and both templates on Esc and a failed switc
   await nextTurn();
   expectCurrentPlaylist("list");
   edit("template-header", "A");
-  edit("draft-description-0", "編集中");
+  edit("draft-body-0", "編集中");
   ipc.mockClear();
   choose(1);
   checkDialog("プレイリストを切り替える", "切り替える");
@@ -252,11 +254,11 @@ it("converts legacy variables and reuses the original body for a single row", as
   icon(1, templateAction).click();
   icon(1, templateAction).click();
   expect(description(1)).toBe("冒頭 https://youtu.be/c\n本文2\n末尾\nhttps://youtu.be/a");
-  edit("draft-description-1", "追記");
+  edit("draft-body-1", "追記");
   icon(1, templateAction).click();
   checkDialog("概要欄の下書きを上書きしますか？", "テンプレートを反映");
   await respond("Esc");
-  expect(description(1)).toBe("追記");
+  expect(sections(1)).toEqual(["冒頭 https://youtu.be/c", "追記", "末尾\nhttps://youtu.be/a"]);
   icon(1, templateAction).click();
   await respond("confirm");
   expect(field("draft-title-1").value).toBe("タイトルのみ");
@@ -271,8 +273,8 @@ it.each(["Esc", "cancel"] as const)(
   async (action) => {
     edit("template-header", "先頭");
     edit("draft-title-0", "タイトルのみ");
-    edit("draft-description-1", "手編集");
-    edit("draft-description-2", "先頭\n本文3");
+    edit("draft-body-1", "手編集");
+    edit("draft-body-2", "先頭\n本文3");
     generate();
     checkDialog("下書きを上書きしますか？", "上書きして作成");
     expect(dialog()?.textContent).toMatch(/1\s*件/u);
@@ -296,12 +298,13 @@ it("blocks an oversized UTF-8 description until it is corrected", () => {
   expect(row(0).textContent).toContain("5,000");
   expect(apply().disabled).toBe(true);
   expect(document.querySelector<HTMLButtonElement>("#apply-all-button")!.disabled).toBe(true);
-  edit("draft-description-0", "あ".repeat(1666) + "ab");
+  edit("draft-header-0", "");
+  edit("draft-body-0", "あ".repeat(1666) + "ab");
   expect(apply().disabled).toBe(false);
 });
 
 it("refreshes one video once, keeping other drafts and recomputing links", async () => {
-  edit("draft-description-1", "他の動画");
+  edit("draft-body-1", "他の動画");
   ipc.mockResolvedValueOnce(refreshed);
   const refresh = icon(0, refreshAction);
   refresh.click();
@@ -347,7 +350,7 @@ it.each(["Esc", "cancel"] as const)(
 );
 
 it("saves immediately on an unchanged baseline and leaves a failed read retryable", async () => {
-  edit("draft-description-0", "下書き");
+  edit("draft-body-0", "下書き");
   const draft = { ...original, description: "下書き" };
   ipc.mockRejectedValueOnce("取得失敗").mockResolvedValueOnce({ kind: "saved", metadata: draft });
   apply().click();
@@ -386,7 +389,7 @@ it.each(["Esc", "cancel"] as const)(
 );
 
 it("requires fresh consent on a second change and preserves the remote-only title", async () => {
-  edit("draft-description-0", "編集中");
+  edit("draft-body-0", "編集中");
   const again = { ...latest, title: "再変更" };
   ipc
     .mockResolvedValueOnce({ kind: "conflict", metadata: latest })
@@ -471,7 +474,8 @@ it("does not ask to discard a draft when every local edit is already on YouTube"
 
 it("lets the user keep a manually corrected draft after cancelling regeneration", async () => {
   generate();
-  edit("draft-description-0", "手動で修正したリンクと本文");
+  edit("draft-header-0", "");
+  edit("draft-body-0", "手動で修正したリンクと本文");
   edit("template-header", "新しいヘッダー");
   generate();
   await respond("cancel");
@@ -542,3 +546,233 @@ it("blocks an existing draft when refresh makes a duplicate's position ambiguous
   icon(0, templateAction).click();
   expect(row(0).textContent).toContain("同じ動画が複数");
 });
+
+it("restores only complete edge sections without editing the description on load", async () => {
+  edit("template-header", "冒頭\n{{NEXT}}");
+  edit("template-nextFormat", "次\n{{URL}}");
+  edit("template-footer", "提供\nクレジット");
+  const loaded = playlist("list");
+  const source =
+    "冒頭\r\n次\nhttps://youtu.be/b\r\n\r\n本文\n前の動画：https://youtu.be/z\n提供\rクレジット";
+  loaded.items[0]!.metadata.description = source;
+  const unknown = "冒頭\n次\nhttps://youtu.be/c?x=1\n提供\nクレジット追記";
+  loaded.items[1]!.metadata.description = unknown;
+  ipc.mockResolvedValueOnce(loaded);
+  choose(0);
+  await nextTurn();
+  expect(sections(0)).toEqual([
+    "冒頭\n次\nhttps://youtu.be/b",
+    "\n本文\n前の動画：https://youtu.be/z",
+    "提供\nクレジット",
+  ]);
+  expect(sections(1)).toEqual(["", unknown, ""]);
+  expect(row(0).querySelector(".original.description")?.textContent).toBe(source);
+  expect(document.querySelector("#pending-count")?.textContent).toBe("未適用 0 件");
+  apply().click();
+  expect(ipc.mock.calls).toEqual([["load_playlist", { playlistId: "list" }]]);
+  edit("draft-header-0", "別の冒頭");
+  edit("draft-header-0", "冒頭\n次\nhttps://youtu.be/b");
+  expect(apply().disabled).toBe(true);
+  edit("draft-footer-0", "新しい提供\nクレジット");
+  const draft = { ...original, description: source.replace("提供", "新しい提供") };
+  ipc.mockResolvedValueOnce({ kind: "saved", metadata: draft });
+  apply().click();
+  await nextTurn();
+  expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+    videoId: "a",
+    individual: true,
+    expected: { ...original, description: source },
+    draft,
+  });
+});
+
+it("edits the three generated sections locally, then applies one joined description after a conflict", async () => {
+  edit("template-header", "{{PREV}} bbbb\n{{NEXT}}");
+  edit("template-footer", "提供");
+  edit("template-previousFormat", "前の動画 {{URL}}");
+  edit("template-nextFormat", "次の動画\n{{URL}}");
+  await startEditor();
+  expect(field("template-previousFormat").value).toBe("前の動画 {{URL}}");
+  expect(field("template-nextFormat").value).toBe("次の動画\n{{URL}}");
+  expect(sections(0)).toEqual(["", "本文1", ""]);
+  expect(
+    document.querySelectorAll("#template-settings .description-sections textarea"),
+  ).toHaveLength(2);
+  generate();
+  expect(sections(0)).toEqual(["bbbb\n次の動画\nhttps://youtu.be/b", "本文1", "提供"]);
+  const other = sections(1);
+  expect(other[0]).toContain("前の動画 https://youtu.be/a");
+  edit("draft-header-0", "見出し");
+  edit("draft-body-0", "本文\n");
+  edit("draft-footer-0", "特別な提供");
+  expect(sections(1)).toEqual(other);
+  expect(template()).toEqual(["{{PREV}} bbbb\n{{NEXT}}", "提供"]);
+  icon(0, templateAction).click();
+  checkDialog("概要欄の下書きを上書きしますか？", "テンプレートを反映");
+  await respond("Esc");
+  const draft = { ...latest, description: "見出し\n本文\n\n特別な提供" };
+  ipc
+    .mockResolvedValueOnce({ kind: "conflict", metadata: latest })
+    .mockResolvedValueOnce({ kind: "saved", metadata: draft });
+  apply().click();
+  await nextTurn();
+  expect(dialog()?.textContent).toContain(draft.description);
+  await respond("confirm");
+  expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+    videoId: "a",
+    individual: true,
+    expected: latest,
+    draft,
+  });
+  expect(sections(0)).toEqual(["見出し", "本文\n", "特別な提供"]);
+  expect(apply().disabled).toBe(true);
+  await startEditor();
+  expect(template()).toEqual(["{{PREV}} bbbb\n{{NEXT}}", "提供"]);
+});
+
+it("reformats a saved generated link without duplicating it, and marks current drafts stale", async () => {
+  edit("template-header", "{{NEXT}}");
+  edit("template-nextFormat", "次の動画\n{{URL}}");
+  generate();
+  const saved = { ...original, description: "次の動画\nhttps://youtu.be/b\n本文1" };
+  ipc.mockResolvedValueOnce({ kind: "saved", metadata: saved });
+  apply().click();
+  await nextTurn();
+  edit("template-nextFormat", "続き {{URL}}");
+  expect(row(1).textContent).toContain("再作成");
+  generate();
+  expect(sections(0)).toEqual(["続き https://youtu.be/b", "本文1", ""]);
+  expect(document.querySelector("#new-item .original")?.textContent).toBe("続き ********");
+});
+
+it("submits only the joined section values during a batch save", async () => {
+  edit("draft-header-0", "初め");
+  edit("draft-footer-0", "終わり");
+  const draft = { ...original, description: "初め\n本文1\n終わり" };
+  ipc.mockResolvedValueOnce({ kind: "saved", metadata: draft });
+  document.querySelector<HTMLButtonElement>("#apply-all-button")!.click();
+  await respond("confirm");
+  expect(ipc).toHaveBeenCalledExactlyOnceWith("apply_video", {
+    videoId: "a",
+    expected: original,
+    draft,
+  });
+  expect(document.querySelector("#pending-count")?.textContent).toBe("未適用 0 件");
+});
+
+it("reformats a header that already matched before saving a new footer", async () => {
+  edit("template-header", "{{NEXT}}");
+  edit("template-nextFormat", "次の動画\n{{URL}}");
+  edit("template-footer", "フッター");
+  const loaded = playlist("list");
+  const source = "次の動画\r\nhttps://youtu.be/b\r\n本文\r\n";
+  loaded.items[0]!.metadata.description = source;
+  ipc.mockResolvedValueOnce(loaded);
+  choose(0);
+  await nextTurn();
+  icon(0, templateAction).click();
+  const saved = { ...original, description: source + "\r\nフッター" };
+  ipc.mockResolvedValueOnce({ kind: "saved", metadata: saved });
+  apply().click();
+  await nextTurn();
+  expect(row(0).querySelector(".item-state")?.textContent).toBe("保存済み");
+  edit("template-nextFormat", "続き {{URL}}");
+  icon(0, templateAction).click();
+  expect(sections(0)).toEqual(["続き https://youtu.be/b", "本文\n", "フッター"]);
+  const draft = { ...original, description: "続き https://youtu.be/b\r\n本文\r\n\r\nフッター" };
+  ipc.mockResolvedValueOnce({ kind: "saved", metadata: draft });
+  apply().click();
+  await nextTurn();
+  expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+    videoId: "a",
+    individual: true,
+    expected: saved,
+    draft,
+  });
+});
+
+it("does not discard a second candidate in the body when a dedicated header was restored", async () => {
+  edit("template-header", "{{NEXT}}");
+  edit("template-nextFormat", "次の動画：{{URL}}");
+  const loaded = playlist("list");
+  const header = "次の動画：https://youtu.be/b";
+  const body = "本文\n次の動画：https://youtu.be/z";
+  loaded.items[0]!.metadata.description = header + "\n" + body;
+  ipc.mockResolvedValueOnce(loaded);
+  choose(0);
+  await nextTurn();
+  icon(0, templateAction).click();
+  expect(sections(0)).toEqual([header, body, ""]);
+  expect(row(0).textContent).toContain("候補が複数");
+  expect(apply().disabled).toBe(true);
+});
+
+it.each([false, true])(
+  "keeps the body and only the new link after a Studio conflict (manual edit %s)",
+  async (manual) => {
+    edit("template-header", "{{NEXT}}");
+    edit("template-nextFormat", "次の動画\n{{URL}}");
+    icon(0, templateAction).click();
+    const saved = { ...original, description: "次の動画\nhttps://youtu.be/b\n本文1" };
+    ipc.mockResolvedValueOnce({ kind: "saved", metadata: saved });
+    apply().click();
+    await nextTurn();
+
+    edit("template-nextFormat", "続き {{URL}}");
+    icon(0, templateAction).click();
+    if (manual) edit("draft-body-0", "手動の本文");
+    const studio = { ...saved, description: saved.description + "\nStudioの追記" };
+    ipc.mockResolvedValueOnce({ kind: "conflict", metadata: studio });
+    document.querySelector<HTMLButtonElement>("#apply-all-button")!.click();
+    await respond("confirm");
+    const accept = row(0).querySelector<HTMLButtonElement>(".block-message button")!;
+    accept.click();
+    accept.click();
+    const body = (manual ? "手動の本文" : "本文1") + "\nStudioの追記";
+    expect(sections(0)).toEqual(["続き https://youtu.be/b", body, ""]);
+    expect(apply().disabled).toBe(false);
+    const draft = { ...original, description: "続き https://youtu.be/b\n" + body };
+    ipc.mockResolvedValueOnce({ kind: "saved", metadata: draft });
+    apply().click();
+    await nextTurn();
+    expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+      videoId: "a",
+      individual: true,
+      expected: studio,
+      draft,
+    });
+  },
+);
+
+it.each(["manual", "refresh", "reload"])(
+  "retains a known header across a body change via %s",
+  async (mode) => {
+    edit("template-header", "{{NEXT}}");
+    edit("template-nextFormat", "次の動画\n{{URL}}");
+    icon(0, templateAction).click();
+    const body = mode === "manual" ? "手入力" : "本文1";
+    if (mode === "manual") edit("draft-body-0", body);
+    const saved = { ...original, description: "次の動画\nhttps://youtu.be/b\n" + body };
+    ipc.mockResolvedValueOnce({ kind: "saved", metadata: saved });
+    apply().click();
+    await nextTurn();
+    edit("template-nextFormat", "続き {{URL}}");
+    const studio = { ...saved, description: saved.description + "\nStudioの追記" };
+    if (mode === "refresh") {
+      ipc.mockResolvedValueOnce({ metadata: studio, privacy: "public", live: "video" });
+      icon(0, refreshAction).click();
+    } else if (mode === "reload") {
+      const loaded = playlist("list");
+      loaded.items[0]!.metadata = studio;
+      ipc.mockResolvedValueOnce(loaded);
+      choose(0);
+    }
+    await nextTurn();
+    icon(0, templateAction).click();
+    expect(sections(0)).toEqual([
+      "続き https://youtu.be/b",
+      mode === "manual" ? body : body + "\nStudioの追記",
+      "",
+    ]);
+  },
+);

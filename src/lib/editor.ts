@@ -9,7 +9,12 @@ export type PlaylistItem = {
   unavailableReason: string | null;
 };
 
-export type DescriptionTemplate = { header: string; footer: string };
+export type DescriptionTemplate = {
+  header: string;
+  footer: string;
+  previousFormat?: string;
+  nextFormat?: string;
+};
 
 type PlaylistLinks = { previous: string | null; next: string | null; final: boolean };
 
@@ -56,6 +61,7 @@ export function playlistLinks(
 
 const PREVIOUS_TOKEN = "{{PREV}}";
 const NEXT_TOKEN = "{{NEXT}}";
+export const URL_TOKEN = "{{URL}}";
 const UNPUBLISHED = "********";
 
 export function normalizeTemplate(text: string): string {
@@ -75,26 +81,66 @@ function descriptionLines(text: string): DescriptionLine[] {
   return lines;
 }
 
+export type SectionName = "header" | "body" | "footer";
+export type DescriptionSections = Record<SectionName, DescriptionLine[]> & {
+  ending: string;
+  edits?: Partial<Record<SectionName, string>>;
+};
+
+export function sectionValue(sections: DescriptionSections, key: SectionName): string {
+  return sections.edits?.[key] ?? sections[key].map((line) => line.text).join("\n");
+}
+
+export function joinSections(sections: DescriptionSections): string {
+  // Textareas normalize endings to LF. Reuse each original separator, including
+  // the boundary after an edited section. An untouched blank line is not absent.
+  function editedLines(key: SectionName) {
+    const original = sections[key];
+    const edit = sections.edits?.[key];
+    if (edit === undefined || edit === original.map((line) => line.text).join("\n"))
+      return original;
+    const lines = descriptionLines(edit);
+    for (const [i, line] of lines.entries()) {
+      line.ending =
+        i === lines.length - 1
+          ? (original.at(-1)?.ending ?? "")
+          : original[i]?.ending || sections.ending;
+    }
+    return lines;
+  }
+  const lines = [...editedLines("header"), ...editedLines("body"), ...editedLines("footer")];
+  return lines
+    .map(
+      (line, index) =>
+        line.text + (index === lines.length - 1 ? "" : line.ending || sections.ending),
+    )
+    .join("");
+}
+
 // Reuse complete blocks at their respective boundaries. Never match a partial line.
 function matchBlocks(
   source: DescriptionLine[],
   header: DescriptionLine[],
   footer: DescriptionLine[],
+  restoreOnly = false,
 ) {
   const hasHeader = header.every((line, index) => source[index]?.text === line.text);
-  const start = hasHeader ? header.length : 0;
   const end = source.length - footer.length;
-  const hasFooter =
-    end >= start && footer.every((line, index) => source[end + index]?.text === line.text);
+  const hasFooter = footer.every((line, index) => source[end + index]?.text === line.text);
+  const start = hasHeader ? header.length : 0;
+  if (restoreOnly && hasHeader && hasFooter && end < start) {
+    return { header: [], body: source, footer: [] };
+  }
+  const useFooter = hasFooter && end >= start;
   return {
-    header: hasHeader ? source.slice(0, start) : header,
-    body: source.slice(start, hasFooter ? end : source.length),
-    footer: hasFooter ? source.slice(end) : footer,
+    header: hasHeader ? source.slice(0, start) : restoreOnly ? [] : header,
+    body: source.slice(start, useFooter ? end : source.length),
+    footer: useFooter ? source.slice(end) : restoreOnly ? [] : footer,
   };
 }
 
-function linkValue(line: DescriptionLine, heading: string): string | undefined {
-  const match = /^(前の動画|次の動画)\s*[:：]\s*(\S+)$/u.exec(line.text.trim());
+function linkValue(text: string, heading: string): string | undefined {
+  const match = /^(前の動画|次の動画)\s*[:：]\s*(\S+)$/u.exec(text.trim());
   return match?.[1] === heading ? match[2] : undefined;
 }
 
@@ -109,61 +155,159 @@ function isVideoLink(value: string): boolean {
   return /^\/(?:shorts|live)\/[\w-]+\/?$/u.test(url.pathname);
 }
 
-export function generateDescription(
-  description: string,
-  template: DescriptionTemplate,
-  links: PlaylistLinks,
-  ambiguous = { previous: false, next: false },
-): { description: string; warnings: string[] } {
-  const warnings: string[] = [];
-  const source = descriptionLines(description);
-  const header = descriptionLines(normalizeTemplate(template.header));
-  const footer = descriptionLines(normalizeTemplate(template.footer));
-  const fields = [...header, ...footer];
-  const omitted = new Set<DescriptionLine>();
-  const managed = new Set<DescriptionLine>();
+type Ambiguity = { previous: boolean; next: boolean };
+
+function expandTemplate(template: DescriptionTemplate, links: PlaylistLinks, ambiguous: Ambiguity) {
   const previous = ambiguous.previous || links.previous === null ? "" : videoLink(links.previous);
   const next =
     ambiguous.next || links.final ? "" : links.next === null ? UNPUBLISHED : videoLink(links.next);
-  const directions = [
-    { heading: "前の動画", token: PREVIOUS_TOKEN, url: previous, varies: ambiguous.previous },
-    { heading: "次の動画", token: NEXT_TOKEN, url: next, varies: ambiguous.next },
-  ];
+  const rules = [
+    {
+      heading: "前の動画",
+      token: PREVIOUS_TOKEN,
+      url: previous,
+      varies: ambiguous.previous,
+      format: template.previousFormat,
+    },
+    {
+      heading: "次の動画",
+      token: NEXT_TOKEN,
+      url: next,
+      varies: ambiguous.next,
+      format: template.nextFormat,
+    },
+  ].map((rule) => ({
+    ...rule,
+    value: rule.url && (rule.format ?? URL_TOKEN).replaceAll(URL_TOKEN, () => rule.url),
+    dedicated: new Set<DescriptionLine>(),
+    used: false,
+  }));
 
-  // Identify link-only lines before substitution, when all the user's prose is still present.
-  const rules = directions.map(({ heading, token, url, varies }) => {
-    const dedicated = fields.filter((line) => linkValue(line, heading) === token);
-    if (!url) {
-      for (const line of dedicated) omitted.add(line);
-      for (const line of fields) if (line.text.trim() === token) omitted.add(line);
+  function expandLine(line: DescriptionLine): DescriptionLine[] {
+    // Work on the template only. Text introduced by a format is always literal.
+    const parts = line.text.split(/(\{\{PREV\}\}|\{\{NEXT\}\})/u);
+    if (parts.length === 1) return [line];
+    const dedicatedRule = rules.find(
+      ({ heading, token, format }) =>
+        linkValue(line.text, heading) === token ||
+        (line.text.trim() === token && linkValue(format ?? URL_TOKEN, heading) === URL_TOKEN),
+    );
+    let text = "";
+    let literal = parts[0] ?? "";
+    for (let i = 1; i < parts.length; i += 2) {
+      const rule = rules.find(({ token }) => token === parts[i])!;
+      rule.used = true;
+      let after = parts[i + 1] ?? "";
+      if (rule.value) {
+        text += literal + rule.value;
+        literal = after;
+      } else {
+        // Trim only the template separator, never an adjacent format's own line breaks.
+        if (i + 2 >= parts.length && !after.trim()) literal = literal.trimEnd();
+        else if ((!text && !literal) || /\s$/u.test(literal)) after = after.trimStart();
+        literal += after;
+      }
     }
-    return { heading, dedicated, url, varies };
-  });
-  if (
-    directions.some(
-      ({ varies, token }) => varies && fields.some((line) => line.text.includes(token)),
-    )
-  ) {
-    warnings.push("同じ動画が複数の位置にあるため、前後リンクは手動で確認してください。");
+    if ((!text && !literal.trim()) || (dedicatedRule && !dedicatedRule.value)) {
+      // Still check for old dedicated links when this direction is now absent.
+      dedicatedRule?.dedicated.add(line);
+      return [];
+    }
+    text += literal;
+    const expanded = descriptionLines(text);
+    expanded[expanded.length - 1]!.ending = line.ending;
+    for (const part of expanded) dedicatedRule?.dedicated.add(part);
+    return expanded;
   }
-  for (const line of fields) {
-    line.text = line.text.replaceAll(PREVIOUS_TOKEN, previous).replaceAll(NEXT_TOKEN, next);
+  const expand = (text: string) => descriptionLines(normalizeTemplate(text)).flatMap(expandLine);
+  return { header: expand(template.header), footer: expand(template.footer), rules };
+}
+
+export function restoreSections(
+  description: string,
+  template: DescriptionTemplate,
+  links: PlaylistLinks,
+  ambiguous: Ambiguity,
+): DescriptionSections {
+  const source = descriptionLines(description);
+  const { header, footer } = expandTemplate(template, links, ambiguous);
+  const meaningful = (block: DescriptionLine[]) =>
+    block.some((line) => line.text.trim()) ? block : [];
+  return {
+    ...matchBlocks(source, meaningful(header), meaningful(footer), true),
+    ending: source[0]?.ending || "\n",
+  };
+}
+
+// A Studio edit can change the body without touching the old rendered links.
+// Carry forward only complete sections that still match at the same edge.
+export function rebaseSections(
+  description: string,
+  previous: DescriptionSections,
+): DescriptionSections | undefined {
+  const source = descriptionLines(description);
+  const blocks = matchBlocks(source, previous.header, previous.footer, true);
+  if (!blocks.header.length && !blocks.footer.length) return undefined;
+  return { ...blocks, ending: source[0]?.ending || "\n" };
+}
+
+export function generateDraft(
+  description: string,
+  template: DescriptionTemplate,
+  links: PlaylistLinks,
+  ambiguous: Ambiguity,
+  previous?: DescriptionSections,
+): { sections: DescriptionSections; description: string; warnings: string[] } {
+  const warnings: string[] = [];
+  // A known body may itself repeat the header or contain a single empty line.
+  // Do not try to split it again when reformatting an exact saved draft.
+  const source = previous
+    ? previous.body.map((line) => ({ ...line }))
+    : descriptionLines(description);
+  const { header, footer, rules } = expandTemplate(template, links, ambiguous);
+  const omitted = new Set<DescriptionLine>();
+  const managed = new Set<DescriptionLine>();
+  const disputed = new Set<DescriptionLine>();
+  if (rules.some(({ varies, used }) => varies && used)) {
+    warnings.push("同じ動画が複数の位置にあるため、前後リンクは手動で確認してください。");
   }
 
   const keep = (line: DescriptionLine) => !omitted.has(line);
-  const blocks = () => matchBlocks(source.filter(keep), header.filter(keep), footer.filter(keep));
+  function blocks() {
+    const body = source.filter(keep);
+    const top = header.filter(keep);
+    const bottom = footer.filter(keep);
+    if (!previous) return matchBlocks(body, top, bottom);
+    const reuse = (old: DescriptionLine[], next: DescriptionLine[]) =>
+      old.length === next.length && old.every((line, i) => line.text === next[i]?.text)
+        ? old
+        : next;
+    // An unmatched edge can become a complete block after updating a dedicated link.
+    const matched = matchBlocks(
+      body,
+      previous.header.length ? [] : top,
+      previous.footer.length ? [] : bottom,
+    );
+    return {
+      header: previous.header.length ? reuse(previous.header, top) : matched.header,
+      body: matched.body,
+      footer: previous.footer.length ? reuse(previous.footer, bottom) : matched.footer,
+    };
+  }
   const initial = blocks();
   const body = new Set(initial.body);
   const additions = new Set([...initial.header, ...initial.footer]);
+  const candidates = previous ? [...previous.header, ...source, ...previous.footer] : source;
   for (const { heading, dedicated, url, varies } of rules) {
-    if (!dedicated.length || varies) continue;
-    const matches = source.flatMap((line) => {
-      const value = linkValue(line, heading);
+    if (!dedicated.size || varies) continue;
+    const matches = candidates.flatMap((line) => {
+      const value = linkValue(line.text, heading);
       return value && isVideoLink(value) ? [{ line, value }] : [];
     });
     // Repeated links inside exact template blocks are intentional. Never guess among others.
     if (!matches.some(({ line }) => body.has(line))) continue;
     if (matches.length > 1) {
+      for (const { line } of matches) disputed.add(line);
       warnings.push(`概要欄に「${heading}」の候補が複数あります。該当行を確認してください。`);
       for (const line of dedicated) if (additions.has(line)) omitted.add(line);
     } else if (matches[0]) {
@@ -177,16 +321,30 @@ export function generateDescription(
   }
 
   const result = blocks();
-  const lines = [
-    ...result.header,
-    ...result.body.filter((line) => !managed.has(line)),
-    ...result.footer,
-  ];
-  const ending = source[0]?.ending || "\n";
-  const text = lines
-    .map((line, index) => line.text + (index === lines.length - 1 ? "" : line.ending || ending))
-    .join("");
-  return { description: text, warnings };
+  // Keep candidates that would otherwise disappear when a known block changes.
+  // Unrelated links in that block still use their new format.
+  const retained = new Set([...result.header, ...result.footer]);
+  const needsReview = (line: DescriptionLine) => disputed.has(line) && !retained.has(line);
+  const sections = {
+    ...result,
+    body: [
+      ...(previous?.header.filter(needsReview) ?? []),
+      ...result.body.filter((line) => !managed.has(line)),
+      ...(previous?.footer.filter(needsReview) ?? []),
+    ],
+    ending: previous?.ending || source[0]?.ending || "\n",
+  };
+  return { sections, description: joinSections(sections), warnings };
+}
+
+export function generateDescription(
+  source: string,
+  template: DescriptionTemplate,
+  links: PlaylistLinks,
+  ambiguous = { previous: false, next: false },
+) {
+  const { description, warnings } = generateDraft(source, template, links, ambiguous);
+  return { description, warnings };
 }
 
 function lineHeading(line: string): string | undefined {

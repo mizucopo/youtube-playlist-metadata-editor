@@ -49,7 +49,7 @@ it("copies only the selected video URL and leaves metadata and edit status alone
   const first = rows[0]!.querySelector<HTMLButtonElement>(linkButton)!;
   const second = rows[1]!.querySelector<HTMLButtonElement>(linkButton)!;
   expect(rows[2]!.querySelector(linkButton)).toBeNull();
-  const draft = rows[1]!.querySelector("textarea")!;
+  const draft = rows[1]!.querySelector<HTMLTextAreaElement>("#draft-body-1")!;
   draft.value = "未保存の下書き";
   draft.dispatchEvent(new Event("input"));
   first.focus();
@@ -69,7 +69,7 @@ it("copies only the selected video URL and leaves metadata and edit status alone
     ["copy_text", { text: "https://youtu.be/secondID-02" }],
   ]);
   expect(rows[0]!.querySelector("input")?.value).toBe("タイトル");
-  expect(rows[0]!.querySelector("textarea")?.value).toBe("概要欄");
+  expect(rows[0]!.querySelector<HTMLTextAreaElement>("#draft-body-0")?.value).toBe("概要欄");
   expect(rows[0]!.querySelector(".item-state")?.textContent).toBe("変更なし");
   expect(draft.value).toBe("未保存の下書き");
   expect(rows[1]!.querySelector(".item-state")?.textContent).toBe("未適用");

@@ -1,4 +1,4 @@
-import type { DescriptionTemplate } from "./editor.js";
+import { URL_TOKEN, type DescriptionTemplate } from "./editor.js";
 
 export const defaultTemplate: Readonly<DescriptionTemplate> = {
   header: "前の動画：{{PREV}}\n次の動画：{{NEXT}}",
@@ -9,26 +9,48 @@ const templatePrefix = (channelId: string) =>
   `description-template:${encodeURIComponent(channelId)}:`;
 const lastKey = (channelId: string) => `last-playlist:${channelId}`;
 
+const formatKeys = ["previousFormat", "nextFormat"] as const;
+
+export function sameTemplate(a: DescriptionTemplate, b: DescriptionTemplate): boolean {
+  return (
+    a.header === b.header &&
+    a.footer === b.footer &&
+    formatKeys.every((key) => (a[key] ?? URL_TOKEN) === (b[key] ?? URL_TOKEN))
+  );
+}
+
+function templateFields(saved: Partial<DescriptionTemplate> | null): DescriptionTemplate {
+  if (
+    typeof saved?.header !== "string" ||
+    typeof saved.footer !== "string" ||
+    formatKeys.some((key) => saved[key] !== undefined && typeof saved[key] !== "string")
+  ) {
+    throw new Error("保存した概要欄テンプレートの形式が正しくありません。");
+  }
+  const template: DescriptionTemplate = { header: saved.header, footer: saved.footer };
+  for (const key of formatKeys) {
+    const format = saved[key];
+    if (format !== undefined && format !== URL_TOKEN) template[key] = format;
+  }
+  return template;
+}
+
 export function readTemplate(channelId: string, playlistId: string): DescriptionTemplate {
   const raw = localStorage.getItem(templatePrefix(channelId) + playlistId);
   if (raw === null) return { ...defaultTemplate };
-  const saved = JSON.parse(raw) as Partial<DescriptionTemplate> | null;
-  if (typeof saved?.header !== "string" || typeof saved.footer !== "string") {
-    throw new Error("保存した概要欄テンプレートの形式が正しくありません。");
-  }
-  return { header: saved.header, footer: saved.footer };
+  return templateFields(JSON.parse(raw) as Partial<DescriptionTemplate> | null);
 }
 
 export function saveTemplate(
   channelId: string,
   playlistId: string,
-  { header, footer }: DescriptionTemplate,
+  template: DescriptionTemplate,
 ): void {
   const key = templatePrefix(channelId) + playlistId;
-  if (header === defaultTemplate.header && footer === defaultTemplate.footer) {
+  if (sameTemplate(template, defaultTemplate)) {
     localStorage.removeItem(key);
   } else {
-    localStorage.setItem(key, JSON.stringify({ header, footer }));
+    localStorage.setItem(key, JSON.stringify(templateFields(template)));
   }
 }
 
