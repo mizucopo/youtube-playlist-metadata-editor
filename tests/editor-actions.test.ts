@@ -292,14 +292,44 @@ it.each(["Esc", "cancel"] as const)(
   },
 );
 
+it("keeps the header and footer selectable and read-only, updating them only on request", () => {
+  for (const id of ["template-header", "template-footer", "draft-body-0"]) {
+    expect(field(id).readOnly).toBe(false);
+    expect(field(id).matches(":enabled")).toBe(true);
+  }
+  edit("template-header", "冒頭");
+  edit("template-footer", "末尾");
+  expect(sections(0)).toEqual(["", "本文1", ""]);
+  expect(apply().disabled).toBe(true);
+  icon(0, templateAction).click();
+  expect(sections(0)).toEqual(["冒頭", "本文1", "末尾"]);
+  for (const key of ["header", "footer"]) {
+    const section = field(`draft-${key}-0`);
+    expect(section.readOnly).toBe(true);
+    expect(section.matches(":enabled")).toBe(true);
+    expect(section.labels?.[0]?.textContent).toContain("読み取り専用");
+    section.focus();
+    expect(document.activeElement).toBe(section);
+    section.select();
+    expect([section.selectionStart, section.selectionEnd]).toEqual([0, section.value.length]);
+  }
+  expect(field("draft-body-0").labels?.[0]?.textContent).toBe("ボディ");
+  edit("template-header", "新しい冒頭");
+  edit("template-footer", "新しい末尾");
+  expect(sections(0)).toEqual(["冒頭", "本文1", "末尾"]);
+  icon(0, templateAction).click();
+  expect(sections(0)).toEqual(["新しい冒頭", "本文1", "新しい末尾"]);
+  expect(sections(1)).toEqual(["", "本文2", ""]);
+  expect(ipc).not.toHaveBeenCalled();
+});
+
 it("blocks an oversized UTF-8 description until it is corrected", () => {
   edit("template-header", "あ".repeat(1665));
   generate();
   expect(row(0).textContent).toContain("5,000");
   expect(apply().disabled).toBe(true);
   expect(document.querySelector<HTMLButtonElement>("#apply-all-button")!.disabled).toBe(true);
-  edit("draft-header-0", "");
-  edit("draft-body-0", "あ".repeat(1666) + "ab");
+  edit("draft-body-0", "あa");
   expect(apply().disabled).toBe(false);
 });
 
@@ -389,9 +419,10 @@ it.each(["Esc", "cancel"] as const)(
 );
 
 it("keeps all description sections after HTTP 400 and asks again before overwriting", async () => {
-  edit("draft-header-0", "冒頭");
+  edit("template-header", "冒頭");
+  edit("template-footer", "末尾");
+  icon(0, templateAction).click();
   edit("draft-body-0", "変更した本文");
-  edit("draft-footer-0", "末尾");
   const conflict = { kind: "conflict", metadata: latest };
   ipc
     .mockResolvedValueOnce(conflict)
@@ -508,17 +539,16 @@ it("does not ask to discard a draft when every local edit is already on YouTube"
 
 it("lets the user keep a manually corrected draft after cancelling regeneration", async () => {
   generate();
-  edit("draft-header-0", "");
-  edit("draft-body-0", "手動で修正したリンクと本文");
+  edit("draft-body-0", "手動で修正した本文");
   edit("template-header", "新しいヘッダー");
   generate();
   await respond("cancel");
-  expect(description(0)).toBe("手動で修正したリンクと本文");
+  expect(sections(0)).toEqual(["次の動画：https://youtu.be/b", "手動で修正した本文", ""]);
   expect(apply().disabled).toBe(true);
   const keep = row(0).querySelector<HTMLButtonElement>(".block-message button");
   expect(keep?.textContent).toBe("手入力した下書きを使う");
   keep!.click();
-  expect(description(0)).toBe("手動で修正したリンクと本文");
+  expect(sections(0)).toEqual(["次の動画：https://youtu.be/b", "手動で修正した本文", ""]);
   expect(apply().disabled).toBe(false);
   icon(0, templateAction).click();
   checkDialog("概要欄の下書きを上書きしますか？", "テンプレートを反映");
@@ -601,14 +631,21 @@ it("restores only complete edge sections without editing the description on load
   ]);
   expect(sections(1)).toEqual(["", unknown, ""]);
   expect(row(0).querySelector(".original.description")?.textContent).toBe(source);
+  for (const index of [0, 1]) {
+    expect(field(`draft-header-${index}`).readOnly).toBe(true);
+    expect(field(`draft-body-${index}`).readOnly).toBe(false);
+    expect(field(`draft-footer-${index}`).readOnly).toBe(true);
+    expect(row(index).querySelector<HTMLDetailsElement>(".diff-details")!.hidden).toBe(true);
+  }
   expect(document.querySelector("#pending-count")?.textContent).toBe("未適用 0 件");
   apply().click();
   expect(ipc.mock.calls).toEqual([["load_playlist", { playlistId: "list" }]]);
-  edit("draft-header-0", "別の冒頭");
-  edit("draft-header-0", "冒頭\n次\nhttps://youtu.be/b");
+  const body = field("draft-body-0").value;
+  edit("draft-body-0", "別の本文");
+  edit("draft-body-0", body);
   expect(apply().disabled).toBe(true);
-  edit("draft-footer-0", "新しい提供\nクレジット");
-  const draft = { ...original, description: source.replace("提供", "新しい提供") };
+  edit("draft-body-0", body.replace("本文", "新しい本文"));
+  const draft = { ...original, description: source.replace("本文", "新しい本文") };
   ipc.mockResolvedValueOnce({ kind: "saved", metadata: draft });
   apply().click();
   await nextTurn();
@@ -620,7 +657,7 @@ it("restores only complete edge sections without editing the description on load
   });
 });
 
-it("edits the three generated sections locally, then applies one joined description after a conflict", async () => {
+it("edits only the body, then applies one joined description after a conflict", async () => {
   edit("template-header", "{{PREV}} bbbb\n{{NEXT}}");
   edit("template-footer", "提供");
   edit("template-previousFormat", "前の動画 {{URL}}");
@@ -636,15 +673,13 @@ it("edits the three generated sections locally, then applies one joined descript
   expect(sections(0)).toEqual(["bbbb\n次の動画\nhttps://youtu.be/b", "本文1", "提供"]);
   const other = sections(1);
   expect(other[0]).toContain("前の動画 https://youtu.be/a");
-  edit("draft-header-0", "見出し");
   edit("draft-body-0", "本文\n");
-  edit("draft-footer-0", "特別な提供");
   expect(sections(1)).toEqual(other);
   expect(template()).toEqual(["{{PREV}} bbbb\n{{NEXT}}", "提供"]);
   icon(0, templateAction).click();
   checkDialog("概要欄の下書きを上書きしますか？", "テンプレートを反映");
   await respond("Esc");
-  const draft = { ...latest, description: "見出し\n本文\n\n特別な提供" };
+  const draft = { ...latest, description: "bbbb\n次の動画\nhttps://youtu.be/b\n本文\n\n提供" };
   ipc
     .mockResolvedValueOnce({ kind: "conflict", metadata: latest })
     .mockResolvedValueOnce({ kind: "saved", metadata: draft });
@@ -658,7 +693,7 @@ it("edits the three generated sections locally, then applies one joined descript
     expected: latest,
     draft,
   });
-  expect(sections(0)).toEqual(["見出し", "本文\n", "特別な提供"]);
+  expect(sections(0)).toEqual(["bbbb\n次の動画\nhttps://youtu.be/b", "本文\n", "提供"]);
   expect(apply().disabled).toBe(true);
   await startEditor();
   expect(template()).toEqual(["{{PREV}} bbbb\n{{NEXT}}", "提供"]);
@@ -680,9 +715,11 @@ it("reformats a saved generated link without duplicating it, and marks current d
 });
 
 it("submits only the joined section values during a batch save", async () => {
-  edit("draft-header-0", "初め");
-  edit("draft-footer-0", "終わり");
-  const draft = { ...original, description: "初め\n本文1\n終わり" };
+  edit("template-header", "初め");
+  edit("template-footer", "終わり");
+  icon(0, templateAction).click();
+  edit("draft-body-0", "編集後");
+  const draft = { ...original, description: "初め\n編集後\n終わり" };
   ipc.mockResolvedValueOnce({ kind: "saved", metadata: draft });
   document.querySelector<HTMLButtonElement>("#apply-all-button")!.click();
   await respond("confirm");

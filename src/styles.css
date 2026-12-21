@@ -528,6 +528,22 @@ legend {
   font-size: var(--gui-note);
 }
 
+.description-section.read-only {
+  background: #eff3f8;
+}
+
+.description-section textarea[readonly] {
+  color: var(--gui-muted);
+}
+
+.read-only-badge {
+  margin-inline-start: 0.5rem;
+  padding: 0 0.3rem;
+  border: 1px solid var(--gui-line);
+  border-radius: 4px;
+  font-size: 0.85em;
+}
+
 /* The hidden copy sizes each input so only the shared frame scrolls. */
 .section-input {
   position: relative;
