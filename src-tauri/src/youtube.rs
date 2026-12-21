@@ -3,6 +3,9 @@ use std::collections::{HashMap, HashSet};
 use reqwest::{Client, RequestBuilder, StatusCode, header::IF_MATCH};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+#[cfg(feature = "apply-diagnostics")]
+mod diagnostics;
+
 const API_BASE: &str = "https://www.googleapis.com/youtube/v3";
 const PAGE_SIZE: usize = 50;
 const VIDEOS_PARTS: &str = "snippet,status,liveStreamingDetails";
@@ -292,6 +295,13 @@ struct SnippetUpdate<'a> {
     default_audio_language: Option<&'a str>,
 }
 
+#[derive(Clone, Copy)]
+enum VideoRead {
+    Details,
+    BatchApply,
+    IndividualApply,
+}
+
 struct YouTube<'a> {
     client: &'a Client,
     access_token: &'a str,
@@ -417,7 +427,7 @@ impl<'a> YouTube<'a> {
 
     async fn read_video_batch(&self, batch: &[&str]) -> Result<Vec<VideoResource>, ApiError> {
         if let Some(details) = self
-            .read_video_details(VIDEOS_PARTS, &batch.join(","))
+            .read_video_details(VideoRead::Details, &batch.join(","))
             .await?
         {
             return Ok(details);
@@ -426,7 +436,7 @@ impl<'a> YouTube<'a> {
         let mut details = Vec::new();
         if batch.len() > 1 {
             for id in batch {
-                if let Some(video) = self.read_video_details(VIDEOS_PARTS, id).await? {
+                if let Some(video) = self.read_video_details(VideoRead::Details, id).await? {
                     details.extend(video);
                 }
             }
@@ -436,14 +446,23 @@ impl<'a> YouTube<'a> {
 
     async fn read_video_details(
         &self,
-        parts: &str,
+        read: VideoRead,
         ids: &str,
     ) -> Result<Option<Vec<VideoResource>>, ApiError> {
+        let parts = match read {
+            VideoRead::Details => VIDEOS_PARTS,
+            VideoRead::BatchApply | VideoRead::IndividualApply => "snippet,status",
+        };
         let response = self
             .get("videos")
             .query(&[("part", parts), ("id", ids)])
             .send()
             .await?;
+        #[cfg(feature = "apply-diagnostics")]
+        let response = match read {
+            VideoRead::IndividualApply => diagnostics::observe("videos.list", response).await,
+            _ => response,
+        };
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -451,9 +470,9 @@ impl<'a> YouTube<'a> {
         Ok(Some(response.items))
     }
 
-    async fn read_video(&self, video_id: &str, parts: &str) -> Result<VideoResource, ApiError> {
+    async fn read_video(&self, video_id: &str, read: VideoRead) -> Result<VideoResource, ApiError> {
         validate_video_id(video_id).map_err(ApiError::new)?;
-        self.read_video_details(parts, video_id)
+        self.read_video_details(read, video_id)
             .await?
             .unwrap_or_default()
             .into_iter()
@@ -466,7 +485,7 @@ impl<'a> YouTube<'a> {
         channel_id: &str,
         video_id: &str,
     ) -> Result<VideoDetails, ApiError> {
-        let video = self.read_video(video_id, VIDEOS_PARTS).await?;
+        let video = self.read_video(video_id, VideoRead::Details).await?;
         let snippet = owned_snippet(&video, channel_id)?;
         Ok(VideoDetails {
             metadata: snippet.metadata.clone(),
@@ -483,7 +502,12 @@ impl<'a> YouTube<'a> {
         draft: &Metadata,
         individual: bool,
     ) -> Result<ApplyResult, ApiError> {
-        let current = self.read_video(video_id, "snippet,status").await?;
+        let read = if individual {
+            VideoRead::IndividualApply
+        } else {
+            VideoRead::BatchApply
+        };
+        let current = self.read_video(video_id, read).await?;
         let snippet = owned_snippet(&current, channel_id)?;
         // Only batch retries may silently accept a change that already matches the draft.
         if &snippet.metadata != expected && (individual || &snippet.metadata != draft) {
@@ -532,14 +556,36 @@ impl<'a> YouTube<'a> {
             .json(&request)
             .send()
             .await?;
+        #[cfg(feature = "apply-diagnostics")]
+        let response = if individual {
+            diagnostics::observe("videos.update", response).await
+        } else {
+            response
+        };
         if response.status() == StatusCode::PRECONDITION_FAILED {
-            let latest = self.read_video(video_id, "snippet,status").await?;
+            let latest = self.read_video(video_id, read).await?;
             let metadata = owned_snippet(&latest, channel_id)?.metadata.clone();
             return Ok(if !individual && &metadata == draft {
                 ApplyResult::Saved { metadata }
             } else {
                 ApplyResult::Conflict { metadata }
             });
+        }
+        // Omitting defaultAudioLanguage would reset it to en-US. Never retry
+        // without the value returned by videos.list, even when Studio set zxx.
+        if response.status() == StatusCode::BAD_REQUEST
+            && snippet.default_audio_language.as_deref() == Some("zxx")
+        {
+            let errors = error_reasons(response).await?;
+            if errors
+                .iter()
+                .any(|error| error.reason == "invalidVideoMetadata")
+            {
+                return Err(ApiError::new(
+                    "YouTube が動画情報を受け付けませんでした。音声言語「該当なし」を保つには、下書きを YouTube Studio にコピーして保存してください。 (HTTP 400)",
+                ));
+            }
+            return Err(api_error(StatusCode::BAD_REQUEST, &errors));
         }
         let updated: VideoResource = json_response(response).await?;
         let metadata = updated
@@ -1174,6 +1220,104 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[test]
+    fn individual_apply_does_not_write_an_unchanged_description() {
+        let expected = metadata("Title", "Same");
+        let mut current = video("abc", "mine", "Title", "Same");
+        current["snippet"]["defaultAudioLanguage"] = json!("zxx");
+        let requests = with_mock_api(vec![(200, json!({"items": [current]}))], |api| {
+            let result = tauri::async_runtime::block_on(
+                api.update_video("mine", "abc", &expected, &expected, true),
+            )
+            .unwrap();
+            assert_eq!(
+                result,
+                ApplyResult::Saved {
+                    metadata: expected.clone()
+                }
+            );
+        });
+        assert_eq!(requests[0].method, "GET");
+    }
+
+    #[test]
+    fn rejected_no_linguistic_content_keeps_the_audio_language_and_points_to_studio() {
+        let expected = metadata("Title", "Old");
+        let draft = metadata("Title", "Edited");
+        let mut current = video("abc", "mine", "Title", "Old");
+        current["snippet"]["defaultAudioLanguage"] = json!("zxx");
+        let rejected = json!({"error": {"errors": [
+            {"reason": "invalidVideoMetadata", "location": "body"}
+        ]}});
+        let requests = with_mock_api(
+            vec![(200, json!({"items": [current]})), (400, rejected)],
+            |api| {
+                let error = tauri::async_runtime::block_on(
+                    api.update_video("mine", "abc", &expected, &draft, true),
+                )
+                .unwrap_err();
+                assert!(error.message().contains("YouTube Studio"));
+                assert!(error.message().contains("音声言語"));
+                assert!(error.message().contains("HTTP 400"));
+            },
+        );
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(requests[1].method, "PUT");
+        assert_eq!(query(&requests[1], "part"), "snippet");
+        assert_eq!(requests[1].headers["if-match"], "\"rev-1\"");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&requests[1].body).unwrap(),
+            json!({
+                "id": "abc",
+                "snippet": {
+                    "title": "Title", "description": "Edited", "categoryId": "22",
+                    "tags": ["駅", "walk tour"], "defaultLanguage": "ja", "defaultAudioLanguage": "zxx"
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn individual_apply_stops_at_a_rejected_read_or_write_without_replaying_it() {
+        let expected = metadata("Title", "Old");
+        let draft = metadata("Title", "Edited");
+        let rejected = json!({"error": {"errors": [
+            {"reason": "invalidVideoMetadata", "location": "body"}
+        ]}});
+        let requests = with_mock_api(
+            vec![
+                (400, json!({"error": {}})),
+                (
+                    200,
+                    json!({"items": [video("abc", "mine", "Title", "Old")]}),
+                ),
+                (400, rejected),
+            ],
+            |api| {
+                tauri::async_runtime::block_on(async {
+                    for _ in 0..2 {
+                        let error = api
+                            .update_video("mine", "abc", &expected, &draft, true)
+                            .await
+                            .unwrap_err();
+                        assert!(error.message().contains("HTTP 400"));
+                        assert!(!error.message().contains("音声言語"));
+                    }
+                });
+            },
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .map(|r| r.method.as_str())
+                .collect::<Vec<_>>(),
+            ["GET", "GET", "PUT"]
+        );
+        assert_eq!(query(&requests[1], "part"), "snippet,status");
+        assert_eq!(requests[2].headers["if-match"], "\"rev-1\"");
+        assert_eq!(query(&requests[2], "part"), "snippet");
     }
 
     #[test]

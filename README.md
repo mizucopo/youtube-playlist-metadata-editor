@@ -112,6 +112,8 @@ Google 接続を解除しても、テンプレートとチャンネルごとの�
 
 「まとめて適用」で競合した動画は、行内の「最新の内容を基準にする」で下書きを見直してください。一括保存で失敗した項目は「再試行」で保存できます。
 
+音声言語が「該当なし」（`zxx`）の場合、YouTube が動画情報の更新を拒否することがあります。アプリは取得した音声言語をそのまま送り、拒否された場合も言語を省いて再送しません。[YouTube の更新仕様](https://developers.google.com/youtube/data/reference/rest/v3/videos/update)では、省略すると音声言語が英語（米国）に戻るためです。案内が出たら、下書きを残したまま行の「YouTube Studioで編集」を開き、最新内容を確認してから編集した箇所だけをコピーして保存してください。
+
 ## バージョンの確認と更新
 
 ### 旧版からの初回更新
@@ -131,3 +133,5 @@ Google 接続を解除しても、テンプレートとチャンネルごとの�
 ## ソースからの起動
 
 ソースから起動する場合は、[.node-version](.node-version) と [rust-toolchain.toml](rust-toolchain.toml) の指定および OS ごとの開発依存を用意し、`npm ci` と `npm run tauri -- dev` を実行します。[Tauri の前提条件](https://v2.tauri.app/start/prerequisites/)
+
+個別適用でエラーが出た場合は、[診断用ビルドで HTTP 応答を確認する手順](docs/apply-diagnostics.md)を参照してください。

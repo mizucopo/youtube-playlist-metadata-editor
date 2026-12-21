@@ -9,6 +9,9 @@ edition = "2024"
 name = "youtube_playlist_metadata_editor_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+apply-diagnostics = []
+
 [[test]]
 name = "credential_store_contract"
 path = "tests/credential_contract/contract.rs"
