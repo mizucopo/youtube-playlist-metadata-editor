@@ -631,6 +631,12 @@ it("restores only complete edge sections without editing the description on load
   ]);
   expect(sections(1)).toEqual(["", unknown, ""]);
   expect(row(0).querySelector(".original.description")?.textContent).toBe(source);
+  for (const index of [0, 1]) {
+    expect(field(`draft-header-${index}`).readOnly).toBe(true);
+    expect(field(`draft-body-${index}`).readOnly).toBe(false);
+    expect(field(`draft-footer-${index}`).readOnly).toBe(true);
+    expect(row(index).querySelector<HTMLDetailsElement>(".diff-details")!.hidden).toBe(true);
+  }
   expect(document.querySelector("#pending-count")?.textContent).toBe("未適用 0 件");
   apply().click();
   expect(ipc.mock.calls).toEqual([["load_playlist", { playlistId: "list" }]]);
