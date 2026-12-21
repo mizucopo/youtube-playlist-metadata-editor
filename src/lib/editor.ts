@@ -239,6 +239,18 @@ export function restoreSections(
   };
 }
 
+// A Studio edit can change the body without touching the old rendered links.
+// Carry forward only complete sections that still match at the same edge.
+export function rebaseSections(
+  description: string,
+  previous: DescriptionSections,
+): DescriptionSections | undefined {
+  const source = descriptionLines(description);
+  const blocks = matchBlocks(source, previous.header, previous.footer, true);
+  if (!blocks.header.length && !blocks.footer.length) return undefined;
+  return { ...blocks, ending: source[0]?.ending || "\n" };
+}
+
 export function generateDraft(
   description: string,
   template: DescriptionTemplate,

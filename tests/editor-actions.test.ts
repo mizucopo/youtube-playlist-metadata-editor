@@ -706,3 +706,40 @@ it("does not discard a second candidate in the body when a dedicated header was 
   expect(row(0).textContent).toContain("候補が複数");
   expect(apply().disabled).toBe(true);
 });
+
+it.each([false, true])(
+  "keeps the body and only the new link after a Studio conflict (manual edit %s)",
+  async (manual) => {
+    edit("template-header", "{{NEXT}}");
+    edit("template-nextFormat", "次の動画\n{{URL}}");
+    icon(0, templateAction).click();
+    const saved = { ...original, description: "次の動画\nhttps://youtu.be/b\n本文1" };
+    ipc.mockResolvedValueOnce({ kind: "saved", metadata: saved });
+    apply().click();
+    await nextTurn();
+
+    edit("template-nextFormat", "続き {{URL}}");
+    icon(0, templateAction).click();
+    if (manual) edit("draft-body-0", "手動の本文");
+    const studio = { ...saved, description: saved.description + "\nStudioの追記" };
+    ipc.mockResolvedValueOnce({ kind: "conflict", metadata: studio });
+    document.querySelector<HTMLButtonElement>("#apply-all-button")!.click();
+    await respond("confirm");
+    const accept = row(0).querySelector<HTMLButtonElement>(".block-message button")!;
+    accept.click();
+    accept.click();
+    const body = (manual ? "手動の本文" : "本文1") + "\nStudioの追記";
+    expect(sections(0)).toEqual(["続き https://youtu.be/b", body, ""]);
+    expect(apply().disabled).toBe(false);
+    const draft = { ...original, description: "続き https://youtu.be/b\n" + body };
+    ipc.mockResolvedValueOnce({ kind: "saved", metadata: draft });
+    apply().click();
+    await nextTurn();
+    expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+      videoId: "a",
+      individual: true,
+      expected: studio,
+      draft,
+    });
+  },
+);

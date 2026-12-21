@@ -6,6 +6,7 @@ import {
   generateDescription,
   generateDraft,
   joinSections,
+  rebaseSections,
   restoreSections,
   sectionValue,
   URL_TOKEN,
@@ -282,12 +283,11 @@ function savedSections(draft: Draft, source: string): DescriptionSections | unde
   const saved = draft.savedTemplate;
   if (
     saved &&
-    saved.description === source &&
-    source === draft.item.metadata.description &&
+    saved.description === draft.item.metadata.description &&
     saved.template.header === template.header &&
     saved.template.footer === template.footer
   ) {
-    return saved.sections;
+    return source === saved.description ? saved.sections : rebaseSections(source, saved.sections);
   }
   return undefined;
 }
@@ -763,7 +763,12 @@ function acceptLatest(draft: Draft, latest: Metadata): void {
   const manual = manualDescription(draft);
   const merged =
     manual === null ? null : mergeDescription(previous.description, latest.description, manual);
-  if (latest.description !== previous.description) draft.savedTemplate = null;
+  if (latest.description !== previous.description && draft.savedTemplate) {
+    const sections = rebaseSections(latest.description, draft.savedTemplate.sections);
+    draft.savedTemplate = sections
+      ? { ...draft.savedTemplate, description: latest.description, sections }
+      : null;
+  }
   draft.item.metadata = { ...latest };
   draft.conflict = null;
   draft.error = null;
