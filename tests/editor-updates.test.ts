@@ -105,11 +105,16 @@ it.each(["manual", "restored"])(
         "保存したヘッダー",
       );
     expect(document.querySelector(".gui-version")?.textContent).toBe("v4.5.6");
+    for (const selector of ["#draft-header-0", "#draft-footer-0"]) {
+      const field = document.querySelector<HTMLTextAreaElement>(selector)!;
+      expect(field.readOnly).toBe(true);
+      field.value = "未保存";
+      field.dispatchEvent(new Event("input"));
+      expect(states.at(-1)).toBe(false);
+    }
     for (const selector of [
       "#draft-title-0",
-      "#draft-header-0",
       "#draft-body-0",
-      "#draft-footer-0",
       "#template-previousFormat",
       "#template-nextFormat",
       "#template-header",

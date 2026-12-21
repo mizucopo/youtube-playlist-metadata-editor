@@ -15,7 +15,6 @@ import {
   normalizeTemplate,
   videoLink,
   type DescriptionSections,
-  type SectionName,
   type Metadata,
   type PlaylistItem,
   type DescriptionTemplate,
@@ -502,7 +501,7 @@ function setSectionValue(field: HTMLTextAreaElement, value: string): void {
     copy.textContent = field.value + "\u200b";
 }
 
-function sectionFields(index: number, onEdit: (key: SectionName, value: string) => void) {
+function sectionFields(index: number, onBodyEdit: (value: string) => void) {
   const box = node("div", "description-sections draft-description");
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", "概要欄");
@@ -517,13 +516,21 @@ function sectionFields(index: number, onEdit: (key: SectionName, value: string) 
       { header: "ヘッダー", body: "ボディ", footer: "フッター" }[key],
     );
     label.htmlFor = field.id;
+    if (key === "body") {
+      field.addEventListener("input", () => onBodyEdit(field.value));
+    } else {
+      field.readOnly = true;
+      section.classList.add("read-only");
+      const badge = node("span", "read-only-badge", "読み取り専用");
+      badge.setAttribute("aria-hidden", "true");
+      label.append(badge);
+    }
     const input = node("div", "section-input");
     const copy = node("span");
     copy.setAttribute("aria-hidden", "true");
     input.append(field, copy);
     section.append(label, input);
     box.append(section);
-    field.addEventListener("input", () => onEdit(key, field.value));
     return { key, field };
   });
   return { box, fields };
@@ -565,10 +572,10 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
   draftTitle.id = `draft-title-${index}`;
   const draftTitleField = node("div");
   draftTitleField.append(fieldLabel("タイトル", draftTitle), draftTitle);
-  const { box, fields } = sectionFields(index, (key, value) => {
+  const { box, fields } = sectionFields(index, (value) => {
     const sections = draft.sections;
     if (!sections) return;
-    draft.sections = { ...sections, edits: { ...sections.edits, [key]: value } };
+    draft.sections = { ...sections, edits: { ...sections.edits, body: value } };
     draft.metadata.description = joinSections(draft.sections);
     draft.saved = false;
     draft.error = null;
