@@ -265,6 +265,47 @@ describe("description template", () => {
     },
   );
 
+  it.each(["header", "footer"] as const)(
+    "retains the known %s when candidates for the other direction are ambiguous",
+    (edge) => {
+      const template = {
+        header: "前の動画：{{PREV}}",
+        footer: "前の動画：{{PREV}}",
+        [edge]: "{{NEXT}}",
+        nextFormat: "次の動画\n{{URL}}",
+      };
+      const body = "前の動画：https://youtu.be/A\r\n本文\r\n前の動画：https://youtu.be/B";
+      const old = "次の動画\r\nhttps://youtu.be/03";
+      const source = edge === "header" ? old + "\r\n" + body : body + "\r\n" + old;
+      const ambiguous = { previous: false, next: false };
+      const restored = restoreSections(source, template, links, ambiguous);
+      const updated = { ...template, nextFormat: "続き {{URL}}" };
+      const result = generateDraft(source, updated, links, ambiguous, restored);
+      expect(result.description).toBe(source.replace(old, "続き https://youtu.be/03"));
+      expect(result.warnings).toHaveLength(1);
+      expect(result.warnings[0]).toContain("前の動画");
+      expect(sectionValue(result.sections, "body")).toBe(body.replaceAll("\r\n", "\n"));
+    },
+  );
+
+  it("keeps disputed links from a previously matched block and the body on a format change", () => {
+    const template = {
+      header: "前の動画：{{PREV}}\n{{NEXT}}",
+      footer: "",
+      nextFormat: "次の動画\n{{URL}}",
+    };
+    const source =
+      "前の動画：https://youtu.be/01\n次の動画\nhttps://youtu.be/03\n本文\n前の動画：https://youtu.be/B";
+    const ambiguous = { previous: false, next: false };
+    const restored = restoreSections(source, template, links, ambiguous);
+    const updated = { ...template, nextFormat: "続き {{URL}}" };
+    const result = generateDraft(source, updated, links, ambiguous, restored);
+    expect(result.description).toBe(
+      "続き https://youtu.be/03\n前の動画：https://youtu.be/01\n本文\n前の動画：https://youtu.be/B",
+    );
+    expect(result.warnings).toHaveLength(1);
+  });
+
   it("updates only corresponding dedicated links and preserves non-link text", () => {
     const description = "前の動画：https://youtu.be/00\n本文\n次の動画：********";
     const template = { header: "次の動画：{{NEXT}}", footer: "" };

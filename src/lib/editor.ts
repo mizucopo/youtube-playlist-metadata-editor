@@ -267,6 +267,7 @@ export function generateDraft(
   const { header, footer, rules } = expandTemplate(template, links, ambiguous);
   const omitted = new Set<DescriptionLine>();
   const managed = new Set<DescriptionLine>();
+  const disputed = new Set<DescriptionLine>();
   if (rules.some(({ varies, used }) => varies && used)) {
     warnings.push("同じ動画が複数の位置にあるため、前後リンクは手動で確認してください。");
   }
@@ -306,8 +307,7 @@ export function generateDraft(
     // Repeated links inside exact template blocks are intentional. Never guess among others.
     if (!matches.some(({ line }) => body.has(line))) continue;
     if (matches.length > 1) {
-      // Compare all candidates in the original text before replacing any known block.
-      if (previous) return generateDraft(description, template, links, ambiguous);
+      for (const { line } of matches) disputed.add(line);
       warnings.push(`概要欄に「${heading}」の候補が複数あります。該当行を確認してください。`);
       for (const line of dedicated) if (additions.has(line)) omitted.add(line);
     } else if (matches[0]) {
@@ -321,9 +321,17 @@ export function generateDraft(
   }
 
   const result = blocks();
+  // Keep candidates that would otherwise disappear when a known block changes.
+  // Unrelated links in that block still use their new format.
+  const retained = new Set([...result.header, ...result.footer]);
+  const needsReview = (line: DescriptionLine) => disputed.has(line) && !retained.has(line);
   const sections = {
     ...result,
-    body: result.body.filter((line) => !managed.has(line)),
+    body: [
+      ...(previous?.header.filter(needsReview) ?? []),
+      ...result.body.filter((line) => !managed.has(line)),
+      ...(previous?.footer.filter(needsReview) ?? []),
+    ],
     ending: previous?.ending || source[0]?.ending || "\n",
   };
   return { sections, description: joinSections(sections), warnings };
