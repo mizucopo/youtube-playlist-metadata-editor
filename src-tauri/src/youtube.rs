@@ -577,12 +577,11 @@ impl<'a> YouTube<'a> {
             && snippet.default_audio_language.as_deref() == Some("zxx")
         {
             let errors = error_reasons(response).await?;
-            if errors
-                .iter()
-                .any(|error| error.reason == "invalidVideoMetadata")
+            if matches!(errors.as_slice(), [error]
+                if error.reason == "invalidVideoMetadata" && error.location == "body")
             {
                 return Err(ApiError::new(
-                    "YouTube が動画情報を受け付けませんでした。音声言語「該当なし」を保つには、下書きを YouTube Studio にコピーして保存してください。 (HTTP 400)",
+                    "YouTube が動画情報を受け付けませんでした。音声言語「該当なし」を保つには、YouTube Studio で最新内容を確認し、編集した箇所だけをコピーして保存してください。 (HTTP 400)",
                 ));
             }
             return Err(api_error(StatusCode::BAD_REQUEST, &errors));
@@ -661,6 +660,9 @@ struct ErrorDetails {
 #[derive(Deserialize)]
 struct ErrorReason {
     reason: String,
+    // An absent or non-string location must not invalidate the error reason.
+    #[serde(default)]
+    location: serde_json::Value,
 }
 
 impl From<reqwest::Error> for ApiError {
@@ -1276,6 +1278,48 @@ mod tests {
                     "tags": ["駅", "walk tour"], "defaultLanguage": "ja", "defaultAudioLanguage": "zxx"
                 }
             })
+        );
+    }
+
+    #[test]
+    fn no_linguistic_content_does_not_mask_more_specific_errors() {
+        let expected = metadata("Title", "Old");
+        let draft = metadata("Title", "Edited");
+        let mut current = video("abc", "mine", "Title", "Old");
+        current["snippet"]["defaultAudioLanguage"] = json!("zxx");
+        let read = json!({"items": [current]});
+        with_mock_api(
+            vec![
+                (200, read.clone()),
+                (
+                    400,
+                    json!({"error": {"errors": [
+                        {"reason": "invalidDescription"},
+                        {"reason": "invalidVideoMetadata", "location": "body"}
+                    ]}}),
+                ),
+                (200, read),
+                (
+                    400,
+                    json!({"error": {"errors": [
+                        {"reason": "invalidVideoMetadata", "location": "snippet.defaultLanguage"}
+                    ]}}),
+                ),
+            ],
+            |api| {
+                tauri::async_runtime::block_on(async {
+                    let first = api
+                        .update_video("mine", "abc", &expected, &draft, true)
+                        .await
+                        .unwrap_err();
+                    assert!(first.message().contains("概要欄"));
+                    let second = api
+                        .update_video("mine", "abc", &expected, &draft, true)
+                        .await
+                        .unwrap_err();
+                    assert!(!second.message().contains("音声言語"));
+                });
+            },
         );
     }
 
