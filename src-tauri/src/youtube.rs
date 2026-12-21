@@ -535,6 +535,20 @@ impl<'a> YouTube<'a> {
                 ApiError::new("現在の更新識別子を取得できなかったため、適用を中止しました。")
             })?;
 
+        // YouTube can return zxx for videos with no spoken language but reject
+        // it on update. Omitting a previously set language would reset it to en-US.
+        let default_language = snippet.default_language.as_deref();
+        let default_audio_language = match snippet.default_audio_language.as_deref() {
+            Some("zxx") => Some(
+                default_language
+                    .filter(|language| !language.trim().is_empty() && *language != "zxx")
+                    .ok_or_else(|| ApiError::new(
+                        "動画の言語が「該当なし」です。YouTube Studio で「タイトルと説明の言語」を設定してから、もう一度適用してください。",
+                    ))?,
+            ),
+            audio => audio,
+        };
+
         // Updating a part replaces all its writable fields, so carry forward the
         // current snippet settings and keep other parts out of the request.
         let request = VideoUpdate {
@@ -543,8 +557,8 @@ impl<'a> YouTube<'a> {
                 metadata: draft,
                 category_id,
                 tags: snippet.tags.as_deref(),
-                default_language: snippet.default_language.as_deref(),
-                default_audio_language: snippet.default_audio_language.as_deref(),
+                default_language,
+                default_audio_language,
             },
         };
         let response = self
@@ -570,21 +584,6 @@ impl<'a> YouTube<'a> {
             } else {
                 ApplyResult::Conflict { metadata }
             });
-        }
-        // Omitting defaultAudioLanguage would reset it to en-US. Never retry
-        // without the value returned by videos.list, even when Studio set zxx.
-        if response.status() == StatusCode::BAD_REQUEST
-            && snippet.default_audio_language.as_deref() == Some("zxx")
-        {
-            let errors = error_reasons(response).await?;
-            if matches!(errors.as_slice(), [error]
-                if error.reason == "invalidVideoMetadata" && error.location == "body")
-            {
-                return Err(ApiError::new(
-                    "YouTube が動画情報を受け付けませんでした。音声言語「該当なし」を保つには、YouTube Studio で最新内容を確認し、編集した箇所だけをコピーして保存してください。 (HTTP 400)",
-                ));
-            }
-            return Err(api_error(StatusCode::BAD_REQUEST, &errors));
         }
         let updated: VideoResource = json_response(response).await?;
         let metadata = updated
@@ -660,9 +659,6 @@ struct ErrorDetails {
 #[derive(Deserialize)]
 struct ErrorReason {
     reason: String,
-    // An absent or non-string location must not invalidate the error reason.
-    #[serde(default)]
-    location: serde_json::Value,
 }
 
 impl From<reqwest::Error> for ApiError {
@@ -1245,44 +1241,78 @@ mod tests {
     }
 
     #[test]
-    fn rejected_no_linguistic_content_keeps_the_audio_language_and_points_to_studio() {
+    fn only_zxx_uses_the_current_text_language_when_applying_metadata() {
         let expected = metadata("Title", "Old");
         let draft = metadata("Title", "Edited");
-        let mut current = video("abc", "mine", "Title", "Old");
-        current["snippet"]["defaultAudioLanguage"] = json!("zxx");
-        let rejected = json!({"error": {"errors": [
-            {"reason": "invalidVideoMetadata", "location": "body"}
-        ]}});
-        let requests = with_mock_api(
-            vec![(200, json!({"items": [current]})), (400, rejected)],
-            |api| {
-                let error = tauri::async_runtime::block_on(
-                    api.update_video("mine", "abc", &expected, &draft, true),
-                )
-                .unwrap_err();
-                assert!(error.message().contains("YouTube Studio"));
-                assert!(error.message().contains("音声言語"));
-                assert!(error.message().contains("HTTP 400"));
-            },
-        );
-        assert_eq!(requests[0].method, "GET");
-        assert_eq!(requests[1].method, "PUT");
-        assert_eq!(query(&requests[1], "part"), "snippet");
-        assert_eq!(requests[1].headers["if-match"], "\"rev-1\"");
-        assert_eq!(
-            serde_json::from_slice::<Value>(&requests[1].body).unwrap(),
-            json!({
+        for (individual, audio, text, sent) in [
+            (true, Some("zxx"), "ja", Some("ja")),
+            (false, Some("zxx"), "pt-BR", Some("pt-BR")),
+            (true, Some("en-US"), "ja", Some("en-US")),
+            (true, None, "ja", None),
+        ] {
+            let mut current = video("abc", "mine", "Title", "Old");
+            current["snippet"]["defaultLanguage"] = json!(text);
+            current["snippet"]["defaultAudioLanguage"] = json!(audio);
+            let mut saved = current.clone();
+            saved["snippet"]["description"] = json!("Edited");
+            saved["snippet"]["defaultAudioLanguage"] = json!(sent);
+            let requests = with_mock_api(
+                vec![(200, json!({"items": [current]})), (200, saved)],
+                |api| {
+                    let result = tauri::async_runtime::block_on(
+                        api.update_video("mine", "abc", &expected, &draft, individual),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        result,
+                        ApplyResult::Saved {
+                            metadata: draft.clone()
+                        }
+                    );
+                },
+            );
+            assert_eq!(requests[0].method, "GET");
+            let put = &requests[1];
+            assert_eq!(put.method, "PUT");
+            assert_eq!(query(put, "part"), "snippet");
+            assert_eq!(put.headers["if-match"], "\"rev-1\"");
+            let mut payload = json!({
                 "id": "abc",
                 "snippet": {
                     "title": "Title", "description": "Edited", "categoryId": "22",
-                    "tags": ["駅", "walk tour"], "defaultLanguage": "ja", "defaultAudioLanguage": "zxx"
+                    "tags": ["駅", "walk tour"], "defaultLanguage": text
                 }
-            })
-        );
+            });
+            if let Some(language) = sent {
+                payload["snippet"]["defaultAudioLanguage"] = json!(language);
+            }
+            assert_eq!(serde_json::from_slice::<Value>(&put.body).unwrap(), payload);
+        }
     }
 
     #[test]
-    fn no_linguistic_content_does_not_mask_more_specific_errors() {
+    fn zxx_without_a_usable_text_language_stops_before_writing() {
+        for text in [None, Some("  "), Some("zxx")] {
+            let mut current = video("abc", "mine", "Title", "Old");
+            current["snippet"]["defaultAudioLanguage"] = json!("zxx");
+            current["snippet"]["defaultLanguage"] = json!(text);
+            let requests = with_mock_api(vec![(200, json!({"items": [current]}))], |api| {
+                let error = tauri::async_runtime::block_on(api.update_video(
+                    "mine",
+                    "abc",
+                    &metadata("Title", "Old"),
+                    &metadata("Title", "Edited"),
+                    true,
+                ))
+                .unwrap_err();
+                assert!(error.message().contains("タイトルと説明の言語"));
+            });
+            assert_eq!(requests[0].method, "GET");
+        }
+    }
+
+    #[test]
+    fn zxx_fallback_does_not_mask_more_specific_errors() {
         let expected = metadata("Title", "Old");
         let draft = metadata("Title", "Edited");
         let mut current = video("abc", "mine", "Title", "Old");
