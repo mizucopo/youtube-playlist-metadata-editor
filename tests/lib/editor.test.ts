@@ -6,6 +6,7 @@ import {
   restoreSections,
   sectionValue,
   generateDescription,
+  generateDraft,
   mergeDescription,
   normalizeTemplate,
   playlistLinks,
@@ -247,6 +248,22 @@ describe("description template", () => {
       }),
     ).toEqual({ description: "本文", warnings: [] });
   });
+
+  it.each(["header", "footer"] as const)(
+    "matches the rest of the %s after updating a dedicated link",
+    (key) => {
+      const block = "紹介\n次の動画：{{NEXT}}";
+      const template = { header: "冒頭", footer: "末尾", [key]: block };
+      const previous = "紹介\n次の動画：********";
+      const source = key === "header" ? previous + "\n本文\n末尾" : "冒頭\n本文\n" + previous;
+      const ambiguous = { previous: false, next: false };
+      const restored = restoreSections(source, template, links, ambiguous);
+      const result = generateDraft(source, template, links, ambiguous, restored);
+      expect(result.description).toBe(source.replace("********", "https://youtu.be/03"));
+      expect(sectionValue(result.sections, "body")).toBe("本文");
+      expect(result.warnings).toEqual([]);
+    },
+  );
 
   it("updates only corresponding dedicated links and preserves non-link text", () => {
     const description = "前の動画：https://youtu.be/00\n本文\n次の動画：********";

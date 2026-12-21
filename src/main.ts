@@ -57,6 +57,7 @@ type GeneratedDescription = {
   description: string;
   warnings: string[];
 };
+type SavedTemplate = Pick<GeneratedDescription, "description" | "template" | "sections">;
 type Draft = {
   videoId: string;
   index: number;
@@ -64,7 +65,7 @@ type Draft = {
   metadata: Metadata;
   sections: DescriptionSections | null;
   generated: GeneratedDescription | null;
-  savedTemplate: Pick<GeneratedDescription, "description" | "template" | "sections"> | null;
+  savedTemplate: SavedTemplate | null;
   stale: boolean;
   warnings: string[];
   conflict: Metadata | null;
@@ -277,6 +278,12 @@ function isChanged(draft: Draft): boolean {
   );
 }
 
+function rebaseTemplate(saved: SavedTemplate | null, description: string): SavedTemplate | null {
+  if (!saved || saved.description === description) return saved;
+  const sections = rebaseSections(description, saved.sections);
+  return sections ? { template: saved.template, description, sections } : null;
+}
+
 // A format-only change can re-expand the links from the same known source.
 // Never infer an old template from similar text in a Studio edit.
 function savedSections(draft: Draft, source: string): DescriptionSections | undefined {
@@ -287,7 +294,7 @@ function savedSections(draft: Draft, source: string): DescriptionSections | unde
     saved.template.header === template.header &&
     saved.template.footer === template.footer
   ) {
-    return source === saved.description ? saved.sections : rebaseSections(source, saved.sections);
+    return rebaseTemplate(saved, source)?.sections;
   }
   return undefined;
 }
@@ -621,7 +628,9 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
     if (draftTitle.value !== draft.metadata.title) draftTitle.value = draft.metadata.title;
     if (!draft.sections) {
       const { links, ambiguous } = draftLinks(playlist.items, draft);
-      draft.sections = restoreSections(draft.metadata.description, template, links, ambiguous);
+      draft.sections =
+        savedSections(draft, draft.metadata.description) ??
+        restoreSections(draft.metadata.description, template, links, ambiguous);
       if (
         !draft.savedTemplate &&
         draft.metadata.description === metadata.description &&
@@ -763,12 +772,7 @@ function acceptLatest(draft: Draft, latest: Metadata): void {
   const manual = manualDescription(draft);
   const merged =
     manual === null ? null : mergeDescription(previous.description, latest.description, manual);
-  if (latest.description !== previous.description && draft.savedTemplate) {
-    const sections = rebaseSections(latest.description, draft.savedTemplate.sections);
-    draft.savedTemplate = sections
-      ? { ...draft.savedTemplate, description: latest.description, sections }
-      : null;
-  }
+  draft.savedTemplate = rebaseTemplate(draft.savedTemplate, latest.description);
   draft.item.metadata = { ...latest };
   draft.conflict = null;
   draft.error = null;
@@ -988,7 +992,7 @@ async function refreshVideo(draft: Draft): Promise<void> {
     )
       return;
 
-    if (latest.metadata.description !== draft.item.metadata.description) draft.savedTemplate = null;
+    draft.savedTemplate = rebaseTemplate(draft.savedTemplate, latest.metadata.description);
     const statusChanged = draft.item.privacy !== latest.privacy || draft.item.live !== latest.live;
     for (const index of occurrences.get(draft.videoId) ?? []) {
       const item = playlist.items[index];
@@ -1090,8 +1094,10 @@ async function save(targets: Draft[], batch: boolean): Promise<void> {
           tally.conflict++;
         } else {
           if (result.metadata.description !== draft.item.metadata.description) {
-            draft.savedTemplate =
-              result.metadata.description === draft.generated?.description ? draft.generated : null;
+            draft.savedTemplate = rebaseTemplate(
+              draft.generated ?? draft.savedTemplate,
+              result.metadata.description,
+            );
           }
           draft.item.metadata = { ...result.metadata };
           resetDraft(
@@ -1163,7 +1169,7 @@ function setPlaylist(result: Playlist | null): void {
         item,
         index,
         metadata: { ...item.metadata },
-        savedTemplate: saved?.description === item.metadata.description ? saved : null,
+        savedTemplate: rebaseTemplate(saved ?? null, item.metadata.description),
         generated: null,
         sections: null,
         stale: false,

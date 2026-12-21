@@ -743,3 +743,36 @@ it.each([false, true])(
     });
   },
 );
+
+it.each(["manual", "refresh", "reload"])(
+  "retains a known header across a body change via %s",
+  async (mode) => {
+    edit("template-header", "{{NEXT}}");
+    edit("template-nextFormat", "次の動画\n{{URL}}");
+    icon(0, templateAction).click();
+    const body = mode === "manual" ? "手入力" : "本文1";
+    if (mode === "manual") edit("draft-body-0", body);
+    const saved = { ...original, description: "次の動画\nhttps://youtu.be/b\n" + body };
+    ipc.mockResolvedValueOnce({ kind: "saved", metadata: saved });
+    apply().click();
+    await nextTurn();
+    edit("template-nextFormat", "続き {{URL}}");
+    const studio = { ...saved, description: saved.description + "\nStudioの追記" };
+    if (mode === "refresh") {
+      ipc.mockResolvedValueOnce({ metadata: studio, privacy: "public", live: "video" });
+      icon(0, refreshAction).click();
+    } else if (mode === "reload") {
+      const loaded = playlist("list");
+      loaded.items[0]!.metadata = studio;
+      ipc.mockResolvedValueOnce(loaded);
+      choose(0);
+    }
+    await nextTurn();
+    icon(0, templateAction).click();
+    expect(sections(0)).toEqual([
+      "続き https://youtu.be/b",
+      mode === "manual" ? body : body + "\nStudioの追記",
+      "",
+    ]);
+  },
+);

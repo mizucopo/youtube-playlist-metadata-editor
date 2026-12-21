@@ -281,7 +281,17 @@ export function generateDraft(
       old.length === next.length && old.every((line, i) => line.text === next[i]?.text)
         ? old
         : next;
-    return { header: reuse(previous.header, top), body, footer: reuse(previous.footer, bottom) };
+    // An unmatched edge can become a complete block after updating a dedicated link.
+    const matched = matchBlocks(
+      body,
+      previous.header.length ? [] : top,
+      previous.footer.length ? [] : bottom,
+    );
+    return {
+      header: previous.header.length ? reuse(previous.header, top) : matched.header,
+      body: matched.body,
+      footer: previous.footer.length ? reuse(previous.footer, bottom) : matched.footer,
+    };
   }
   const initial = blocks();
   const body = new Set(initial.body);
