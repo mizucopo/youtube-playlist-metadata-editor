@@ -4,10 +4,17 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   descriptionDiff,
   generateDescription,
+  generateDraft,
+  joinSections,
+  restoreSections,
+  sectionValue,
+  URL_TOKEN,
   mergeDescription,
   playlistLinks,
   normalizeTemplate,
   videoLink,
+  type DescriptionSections,
+  type SectionName,
   type Metadata,
   type PlaylistItem,
   type DescriptionTemplate,
@@ -19,6 +26,7 @@ import {
   missingPlaylists,
   readTemplate,
   rememberPlaylist,
+  sameTemplate,
   saveTemplate,
 } from "./lib/playlist-settings.js";
 import { mountGui } from "./lib/tauri-gui.js";
@@ -41,6 +49,7 @@ type PlaylistChoices =
 type ApplyResult = { kind: "saved" | "conflict"; metadata: Metadata };
 type Outcome = "saved" | "failed" | "conflict";
 type GeneratedDescription = {
+  sections: DescriptionSections;
   manual: boolean;
   template: DescriptionTemplate;
   source: string;
@@ -52,6 +61,7 @@ type Draft = {
   index: number;
   item: PlaylistItem;
   metadata: Metadata;
+  sections: DescriptionSections | null;
   generated: GeneratedDescription | null;
   savedTemplate: GeneratedDescription | null;
   stale: boolean;
@@ -266,7 +276,7 @@ function isChanged(draft: Draft): boolean {
   );
 }
 
-// Re-expand variables from a known source only while the saved text and template match.
+// A format-only change can re-expand the links from the same known source.
 // Never infer an old template from similar text in a Studio edit.
 function templateSource(draft: Draft): string {
   const saved = draft.savedTemplate;
@@ -476,6 +486,41 @@ function itemCard(
   return { card, title, state };
 }
 
+function setSectionValue(field: HTMLTextAreaElement, value: string): void {
+  if (field.value !== value) field.value = value;
+  // The sizing copy includes the last line even if the text ends in a newline.
+  const copy = field.nextElementSibling;
+  if (copy && copy.textContent !== field.value + "\u200b")
+    copy.textContent = field.value + "\u200b";
+}
+
+function sectionFields(index: number, onEdit: (key: SectionName, value: string) => void) {
+  const box = node("div", "description-sections draft-description");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "概要欄");
+  const fields = (["header", "body", "footer"] as const).map((key) => {
+    const section = node("div", "description-section");
+    const field = node("textarea");
+    field.rows = 2;
+    field.id = `draft-${key}-${index}`;
+    const label = node(
+      "label",
+      "",
+      { header: "ヘッダー", body: "ボディ", footer: "フッター" }[key],
+    );
+    label.htmlFor = field.id;
+    const input = node("div", "section-input");
+    const copy = node("span");
+    copy.setAttribute("aria-hidden", "true");
+    input.append(field, copy);
+    section.append(label, input);
+    box.append(section);
+    field.addEventListener("input", () => onEdit(key, field.value));
+    return { key, field };
+  });
+  return { box, fields };
+}
+
 function renderItem(item: PlaylistItem, index: number): HTMLElement {
   const { card, title, state } = itemCard(index, item);
   const body = node("div", "comparison item-body");
@@ -512,12 +557,18 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
   draftTitle.id = `draft-title-${index}`;
   const draftTitleField = node("div");
   draftTitleField.append(fieldLabel("タイトル", draftTitle), draftTitle);
-  const draftDescription = node("textarea");
-  draftDescription.id = `draft-description-${index}`;
-  const draftDescriptionBox = node("div", "draft-description");
-  draftDescriptionBox.append(draftDescription);
+  const { box, fields } = sectionFields(index, (key, value) => {
+    const sections = draft.sections;
+    if (!sections) return;
+    draft.sections = { ...sections, edits: { ...sections.edits, [key]: value } };
+    draft.metadata.description = joinSections(draft.sections);
+    draft.saved = false;
+    draft.error = null;
+    refresh();
+    refreshControls();
+  });
   const draftDescriptionField = node("div", "description-field");
-  draftDescriptionField.append(fieldLabel("概要欄", draftDescription), draftDescriptionBox);
+  draftDescriptionField.append(fieldLabel("概要欄"), box);
   const actions = node("div", "item-actions");
   const policy = node("span", "hint");
   const reset = button("下書きを戻す", "text-button", () => {
@@ -560,19 +611,25 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
   }
 
   function refresh(): void {
-    if (!draft) return;
+    if (!draft || !playlist) return;
     policy.textContent = item.privacy === "unlisted" ? "前後リンクの参照先から除外" : "";
     const { metadata } = draft.item;
     title.textContent = metadata.title;
     originalTitle.textContent = metadata.title;
     originalDescription.textContent = metadata.description;
     if (draftTitle.value !== draft.metadata.title) draftTitle.value = draft.metadata.title;
-    const draftValue = draft.metadata.description.replace(/\r\n?/g, "\n");
-    if (draftDescription.value !== draftValue) draftDescription.value = draftValue;
+    if (!draft.sections) {
+      const { links, ambiguous } = draftLinks(playlist.items, draft);
+      draft.sections = restoreSections(draft.metadata.description, template, links, ambiguous);
+    }
+    for (const { key, field } of fields) {
+      field.disabled = busy;
+      setSectionValue(field, sectionValue(draft.sections, key));
+    }
     const titleChanged = metadata.title !== draft.metadata.title;
     const descriptionChanged = metadata.description !== draft.metadata.description;
     draftTitle.classList.toggle("title-changed", titleChanged);
-    draftDescription.classList.toggle("title-changed", descriptionChanged);
+    box.classList.toggle("description-changed", descriptionChanged);
     diffDetails.hidden = !descriptionChanged;
     showDiff();
     state.className = "item-state";
@@ -586,7 +643,6 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
       state.textContent = draft.saved ? "保存済み" : "変更なし";
     }
     draftTitle.disabled = busy;
-    draftDescription.disabled = busy;
     reset.hidden = !isChanged(draft) && !draft.warnings.length && !draft.stale;
     reset.disabled = busy || !!draft.conflict;
     apply.disabled = busy || !ready(draft);
@@ -595,13 +651,6 @@ function renderItem(item: PlaylistItem, index: number): HTMLElement {
 
   draftTitle.addEventListener("input", () => {
     draft.metadata.title = draftTitle.value;
-    draft.saved = false;
-    draft.error = null;
-    refresh();
-    refreshControls();
-  });
-  draftDescription.addEventListener("input", () => {
-    draft.metadata.description = draftDescription.value;
     draft.saved = false;
     draft.error = null;
     refresh();
@@ -715,6 +764,7 @@ function acceptLatest(draft: Draft, latest: Metadata): void {
     return;
   }
   draft.metadata.description = merged;
+  draft.sections = null;
   if (playlist && regenerate) {
     const result = preview(playlist.items, draft, merged);
     setGenerated(draft, result);
@@ -760,6 +810,8 @@ function templatesChanged(): void {
   refreshPlaylist();
 }
 
+const templateKeys = ["previousFormat", "nextFormat", "header", "footer"] as const;
+
 function restoreTemplate(result: Playlist | null): void {
   loadedTemplate = defaultTemplate;
   templateSaveFailed = false;
@@ -773,21 +825,28 @@ function restoreTemplate(result: Playlist | null): void {
     }
   }
   template = { ...loadedTemplate };
-  query<HTMLTextAreaElement>("#template-header").value = template.header;
-  query<HTMLTextAreaElement>("#template-footer").value = template.footer;
+  for (const key of templateKeys) showTemplateField(key);
+}
+
+function showTemplateField(key: keyof DescriptionTemplate): HTMLTextAreaElement {
+  const field = query<HTMLTextAreaElement>(`#template-${key}`);
+  if (key === "header" || key === "footer") setSectionValue(field, template[key]);
+  else field.value = template[key] ?? URL_TOKEN;
+  return field;
 }
 
 function bindTemplate(key: keyof DescriptionTemplate): void {
-  const field = query<HTMLTextAreaElement>(`#template-${key}`);
-  field.value = template[key];
+  const field = showTemplateField(key);
   field.addEventListener("input", () => {
     if (!channel || !playlist) return;
-    const normalized = normalizeTemplate(field.value);
+    const section = key === "header" || key === "footer";
+    const normalized = section ? normalizeTemplate(field.value) : field.value;
     if (field.value !== normalized) {
       const cursor = normalizeTemplate(field.value.slice(0, field.selectionStart)).length;
       field.value = normalized;
       field.setSelectionRange(cursor, cursor);
     }
+    if (section) setSectionValue(field, normalized);
     template[key] = normalized;
     try {
       saveTemplate(channel.id, playlist.id, template);
@@ -802,11 +861,7 @@ function bindTemplate(key: keyof DescriptionTemplate): void {
   });
 }
 
-function preview(
-  items: PlaylistItem[],
-  draft: Draft,
-  source = templateSource(draft),
-): GeneratedDescription {
+function draftLinks(items: PlaylistItem[], draft: Draft) {
   const links = playlistLinks(items, draft.index, finalVideoId);
   const ambiguous = { previous: false, next: false };
   for (const index of occurrences.get(draft.videoId) ?? []) {
@@ -815,16 +870,26 @@ function preview(
     ambiguous.previous ||= other.previous !== links.previous;
     ambiguous.next ||= other.next !== links.next;
   }
+  return { links, ambiguous };
+}
+
+function preview(
+  items: PlaylistItem[],
+  draft: Draft,
+  source = templateSource(draft),
+): GeneratedDescription {
+  const { links, ambiguous } = draftLinks(items, draft);
   return {
     source,
     manual: source !== templateSource(draft),
     template: { ...template },
-    ...generateDescription(source, template, links, ambiguous),
+    ...generateDraft(source, template, links, ambiguous),
   };
 }
 
 function setGenerated(draft: Draft, result: GeneratedDescription): void {
   draft.metadata.description = result.description;
+  draft.sections = result.sections;
   draft.generated = result;
   draft.stale = false;
   draft.warnings = result.warnings;
@@ -873,7 +938,8 @@ function manualDescription(draft: Draft): string | null {
   );
 }
 
-function resetDraft(draft: Draft): void {
+function resetDraft(draft: Draft, sections: DescriptionSections | null = null): void {
+  draft.sections = sections;
   draft.metadata = { ...draft.item.metadata };
   draft.generated = null;
   draft.stale = false;
@@ -1011,7 +1077,10 @@ async function save(targets: Draft[], batch: boolean): Promise<void> {
               result.metadata.description === draft.generated?.description ? draft.generated : null;
           }
           draft.item.metadata = { ...result.metadata };
-          resetDraft(draft);
+          resetDraft(
+            draft,
+            result.metadata.description === draft.metadata.description ? draft.sections : null,
+          );
           draft.saved = true;
           tally.saved++;
         }
@@ -1079,6 +1148,7 @@ function setPlaylist(result: Playlist | null): void {
         metadata: { ...item.metadata },
         savedTemplate: saved?.description === item.metadata.description ? saved : null,
         generated: null,
+        sections: null,
         stale: false,
         warnings: [],
         conflict: null,
@@ -1435,8 +1505,7 @@ credentialsForm.addEventListener("submit", (event) => {
 });
 playlistSearch.addEventListener("input", renderPlaylistChoices);
 playlistRetry.addEventListener("click", () => void loadOwnedPlaylists());
-bindTemplate("header");
-bindTemplate("footer");
+for (const key of templateKeys) bindTemplate(key);
 finalSelect.addEventListener("change", () => {
   if (!playlist) return;
   finalVideoId = finalSelect.value || null;
@@ -1461,8 +1530,7 @@ const refreshUpdater = startUpdater(
     confirmDialog?.open ||
     [...drafts.values()].some((draft) => isChanged(draft) || draft.conflict !== null) ||
     templateSaveFailed ||
-    template.header !== loadedTemplate.header ||
-    template.footer !== loadedTemplate.footer,
+    !sameTemplate(template, loadedTemplate),
   version ? { gui } : {},
 );
 credentialsDialog.addEventListener("close", refreshUpdater);

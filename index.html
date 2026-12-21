@@ -42,16 +42,45 @@
         </fieldset>
 
         <fieldset id="template-settings" class="settings-column" disabled>
-          <legend>概要欄テンプレート</legend>
-          <div class="template-variables hint">
-            <strong>ヘッダー・フッター共通の変数</strong>
-            <span><code>{{PREV}}</code> 前の動画のURL</span>
-            <span><code>{{NEXT}}</code> 次の動画のURL</span>
-          </div>
-          <label for="template-header">ヘッダー</label>
-          <textarea id="template-header" rows="3" placeholder="例：シリーズの紹介"></textarea>
-          <label for="template-footer">フッター</label>
-          <textarea id="template-footer" rows="3" placeholder="例：配信に関する注意事項"></textarea>
+          <fieldset class="link-formats">
+            <legend>前後の動画リンクの書式</legend>
+            <p id="format-hint" class="hint">{{URL}} は動画URLに置き換わります。</p>
+            <label for="template-previousFormat">前の動画 <code>{{PREV}}</code></label>
+            <textarea
+              id="template-previousFormat"
+              rows="3"
+              aria-describedby="format-hint"
+            ></textarea>
+            <label for="template-nextFormat">次の動画 <code>{{NEXT}}</code></label>
+            <textarea id="template-nextFormat" rows="3" aria-describedby="format-hint"></textarea>
+          </fieldset>
+          <fieldset>
+            <legend>概要欄テンプレート</legend>
+            <div class="description-sections">
+              <div class="description-section">
+                <label for="template-header">ヘッダー</label>
+                <div class="section-input">
+                  <textarea
+                    id="template-header"
+                    rows="2"
+                    placeholder="例：シリーズの紹介"
+                  ></textarea>
+                  <span aria-hidden="true"></span>
+                </div>
+              </div>
+              <div class="description-section">
+                <label for="template-footer">フッター</label>
+                <div class="section-input">
+                  <textarea
+                    id="template-footer"
+                    rows="2"
+                    placeholder="例：配信に関する注意事項"
+                  ></textarea>
+                  <span aria-hidden="true"></span>
+                </div>
+              </div>
+            </div>
+          </fieldset>
         </fieldset>
 
         <div class="template-actions">

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   descriptionDiff,
+  joinSections,
+  restoreSections,
+  sectionValue,
   generateDescription,
   mergeDescription,
   normalizeTemplate,
@@ -143,9 +146,78 @@ describe("description template", () => {
     const description = "前の動画：別のシリーズ\n次の動画：https://youtu.be/03 の補足";
     const result = generateDescription(description, template, { ...noLinks, final: true });
     expect(result).toEqual({
-      description: `前の動画：お知らせ  です。\n${description}\n次回  のお知らせ`,
+      description: `前の動画：お知らせ です。\n${description}\n次回 のお知らせ`,
       warnings: [],
     });
+  });
+
+  it.each([
+    ["{{PREV}}", ""],
+    ["{{PREV}} bbbb", "bbbb\n"],
+    ["  {{PREV}} bbbb  ", "  bbbb  \n"],
+    ["aaa {{PREV}} bbb", "aaa bbb\n"],
+    ["aaa {{PREV}}", "aaa\n"],
+    ["  {{PREV}} {{前の動画}}  ", ""],
+    ["{{PREV}} {{NEXT}}", "次の動画 https://youtu.be/03\n"],
+  ])("removes only the missing link and redundant separators in %s", (line, prefix) => {
+    const template = {
+      header: line + "\n{{次の動画}}",
+      footer: "",
+      previousFormat: "前の動画\n{{URL}}",
+      nextFormat: "次の動画 {{URL}}",
+    };
+    expect(generateDescription("", template, { ...links, previous: null }).description).toBe(
+      prefix + "次の動画 https://youtu.be/03",
+    );
+  });
+
+  it("keeps literal format text, line breaks, repeated URLs and intentional blank lines", () => {
+    const template = {
+      header: "  紹介  \n\n{{PREV}}\n{{NEXT}}",
+      footer: "最後 {{NEXT}}",
+      previousFormat: "前\n\n{{URL}}\n",
+      nextFormat: "次 {{URL}}\n{{URL}} {{PREV}}",
+    };
+    const first = "  紹介  \n\n前\n\nhttps://youtu.be/01\n";
+    const next = "次 https://youtu.be/03\nhttps://youtu.be/03 {{PREV}}";
+    const result = generateDescription("本文", template, links);
+    expect(result.description).toBe(first + "\n" + next + "\n本文\n最後 " + next);
+    expect(generateDescription(result.description, template, links)).toEqual(result);
+    expect(generateDescription("本文", template, { ...links, final: true }).description).toBe(
+      first + "\n本文\n最後",
+    );
+  });
+
+  it("keeps the available format's trailing line breaks beside a missing token", () => {
+    const template = { header: "{{PREV}} {{NEXT}}", footer: "", previousFormat: "前\n{{URL}}\n\n" };
+    expect(generateDescription("", template, { ...links, final: true }).description).toBe(
+      "前\nhttps://youtu.be/01\n\n",
+    );
+  });
+
+  it.each([
+    ["冒頭\r\n\n末尾", "冒頭", "末尾", ""],
+    ["冒頭\n途中\r\n末尾", "冒頭", "末尾", "途中"],
+    ["冒頭\n共通\n末尾", "冒頭\n共通", "共通\n末尾", "冒頭\n共通\n末尾"],
+    ["冒頭\n\n末尾\n", "冒頭", "末尾", "\n末尾\n"],
+  ])("round-trips the exact original boundaries of %j", (source, header, footer, body) => {
+    const sections = restoreSections(source, { header, footer }, links, {
+      previous: false,
+      next: false,
+    });
+    expect(sectionValue(sections, "body")).toBe(body);
+    expect(joinSections(sections)).toBe(source);
+  });
+
+  it("keeps ambiguous directions out of formatted links and preserves candidate warnings", () => {
+    const template = { ...linkTemplate, previousFormat: "前\n{{URL}}", nextFormat: "次 {{URL}}" };
+    const source = "前の動画：https://youtu.be/A\n前の動画：https://youtu.be/B";
+    const result = generateDescription(source, template, links);
+    expect(result.description).toBe(source + "\n次の動画：次 https://youtu.be/03");
+    expect(result.warnings).toHaveLength(1);
+    const ambiguous = generateDescription("本文", template, links, { previous: true, next: false });
+    expect(ambiguous.description).toBe("本文\n次の動画：次 https://youtu.be/03");
+    expect(ambiguous.warnings).toHaveLength(1);
   });
 
   it("updates only corresponding dedicated links and preserves non-link text", () => {
@@ -200,7 +272,7 @@ describe("description template", () => {
     const source = "本文\n前の動画：https://youtu.be/older";
     const result = generateDescription(source, template, links, ambiguous);
     expect(result.description).toBe(
-      `前  / 次 https://youtu.be/03\n${source}\n次の動画：https://youtu.be/03`,
+      `前 / 次 https://youtu.be/03\n${source}\n次の動画：https://youtu.be/03`,
     );
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain("同じ動画");

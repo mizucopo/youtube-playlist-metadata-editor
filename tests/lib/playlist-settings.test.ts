@@ -8,10 +8,49 @@ import {
   missingPlaylists,
   readTemplate,
   rememberPlaylist,
+  sameTemplate,
   saveTemplate,
 } from "../../src/lib/playlist-settings.js";
 
 beforeEach(() => localStorage.clear());
+
+it("treats legacy templates as having URL-only formats without changing saved text", () => {
+  const legacy = { header: "{{前の動画}}\n{{NEXT}}", footer: "末尾" };
+  localStorage.setItem("description-template:channel:A", JSON.stringify(legacy));
+  const restored = readTemplate("channel", "A");
+  expect(restored).toEqual(legacy);
+  expect(
+    sameTemplate(restored, { ...legacy, previousFormat: "{{URL}}", nextFormat: "{{URL}}" }),
+  ).toBe(true);
+  expect(sameTemplate(restored, { ...legacy, previousFormat: "" })).toBe(false);
+  expect(sameTemplate(restored, { ...legacy, nextFormat: "次 {{URL}}" })).toBe(false);
+  saveTemplate("channel", "A", { ...legacy, previousFormat: "{{URL}}", nextFormat: "{{URL}}" });
+  expect(readTemplate("channel", "A")).toEqual(legacy);
+});
+
+it("stores formats independently by playlist and clears the record when both return to defaults", () => {
+  const first = { ...defaultTemplate, previousFormat: "前の動画\n\n{{URL}}\n", nextFormat: "" };
+  const second = { ...defaultTemplate, nextFormat: "次の動画 {{URL}}" };
+  saveTemplate("channel", "A", first);
+  saveTemplate("channel", "B", second);
+  expect(readTemplate("channel", "A")).toEqual(first);
+  expect(readTemplate("channel", "B")).toEqual(second);
+  expect(readTemplate("other", "A")).toEqual(defaultTemplate);
+  saveTemplate("channel", "A", {
+    ...defaultTemplate,
+    previousFormat: "{{URL}}",
+    nextFormat: "{{URL}}",
+  });
+  expect(missingPlaylists("channel", new Set())).toEqual(["B"]);
+});
+
+it.each(["previousFormat", "nextFormat"])("rejects malformed %s settings", (key) => {
+  localStorage.setItem(
+    "description-template:channel:A",
+    JSON.stringify({ ...defaultTemplate, [key]: 123 }),
+  );
+  expect(() => readTemplate("channel", "A")).toThrow("形式が正しくありません");
+});
 
 it("stores only one non-default template, including an intentionally empty header", () => {
   expect(readTemplate("channel", "A")).toEqual(defaultTemplate);

@@ -107,7 +107,11 @@ it.each(["manual", "restored"])(
     expect(document.querySelector(".gui-version")?.textContent).toBe("v4.5.6");
     for (const selector of [
       "#draft-title-0",
-      "#draft-description-0",
+      "#draft-header-0",
+      "#draft-body-0",
+      "#draft-footer-0",
+      "#template-previousFormat",
+      "#template-nextFormat",
       "#template-header",
       "#template-footer",
     ]) {

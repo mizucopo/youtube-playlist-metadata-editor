@@ -259,18 +259,16 @@ legend {
   color: var(--gui-muted);
 }
 
-.template-variables {
-  display: flex;
-  gap: 0.25rem 1rem;
-  flex-wrap: wrap;
-  margin-bottom: 0.7rem;
+.link-formats {
+  margin-bottom: var(--gui-space);
 }
 
-.template-variables strong {
-  flex-basis: 100%;
+.link-formats label {
+  margin-block: 0.4rem;
+  font-size: var(--gui-note);
 }
 
-.template-variables code {
+.link-formats code {
   color: var(--gui-primary);
   background: var(--pale-blue);
   border-radius: 4px;
@@ -278,13 +276,9 @@ legend {
   font-weight: 700;
 }
 
-#template-settings textarea {
+.link-formats textarea {
   display: block;
   resize: vertical;
-}
-
-#template-header {
-  margin-bottom: 0.55rem;
 }
 
 .template-actions {
@@ -492,18 +486,85 @@ legend {
   padding-bottom: calc(0.45rem + 7.5em);
 }
 
-.draft-description {
-  position: relative;
+.description-sections {
+  display: flex;
+  flex-direction: column;
+  min-height: 13rem;
+  max-height: 18rem;
+  overflow-y: auto;
+  border: 1px solid var(--gui-control-line);
+  border-radius: 7px;
+  background: var(--gui-background);
 }
 
-.draft-description textarea {
-  /* Fill the row sized by the original description. */
+.draft-description {
+  min-height: 21rem;
+  max-height: 36rem;
+}
+
+.description-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  padding: 0.65rem 0.72rem;
+}
+
+.draft-description .description-section:nth-child(2) {
+  flex-grow: 4;
+}
+
+.description-section + .description-section {
+  border-top: 1px solid var(--gui-line);
+}
+
+.description-section:focus-within {
+  background: var(--gui-surface);
+  box-shadow: inset 3px 0 var(--gui-focus);
+}
+
+.description-section label {
+  margin-bottom: 0.2rem;
+  color: var(--gui-muted);
+  font-size: var(--gui-note);
+}
+
+/* The hidden copy sizes each input so only the shared frame scrolls. */
+.section-input {
+  position: relative;
+  flex: 1 0 auto;
+  min-height: 2lh;
+}
+
+.section-input span,
+.section-input textarea {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.section-input span {
+  display: block;
+  visibility: hidden;
+}
+
+.section-input textarea {
   position: absolute;
   inset: 0;
   height: 100%;
-  padding: 0.45rem 0.58rem;
-  overflow: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: hidden;
   resize: none;
+}
+
+.section-input textarea:focus-visible {
+  /* The section marks focus. Keep an outline for forced-color modes. */
+  outline-color: transparent;
+}
+
+.description-changed {
+  border-color: var(--gui-primary);
 }
 
 .title-changed {
