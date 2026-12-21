@@ -388,6 +388,40 @@ it.each(["Esc", "cancel"] as const)(
   },
 );
 
+it("keeps all description sections after HTTP 400 and asks again before overwriting", async () => {
+  edit("draft-header-0", "冒頭");
+  edit("draft-body-0", "変更した本文");
+  edit("draft-footer-0", "末尾");
+  const conflict = { kind: "conflict", metadata: latest };
+  ipc
+    .mockResolvedValueOnce(conflict)
+    .mockRejectedValueOnce("YouTube API がリクエストを処理できませんでした。 (HTTP 400)")
+    .mockResolvedValueOnce(conflict);
+
+  apply().click();
+  await nextTurn();
+  await respond("confirm");
+  expect(ipc).toHaveBeenCalledTimes(2);
+  expect(row(0).textContent).toContain("HTTP 400");
+  expect(sections(0)).toEqual(["冒頭", "変更した本文", "末尾"]);
+  expect(field("draft-title-0").value).toBe(original.title);
+  expect(document.querySelector("#pending-count")?.textContent).toBe("未適用 1 件");
+  expect(apply().disabled).toBe(false);
+
+  apply().click();
+  await nextTurn();
+  expect(ipc).toHaveBeenLastCalledWith("apply_video", {
+    videoId: "a",
+    individual: true,
+    expected: original,
+    draft: { ...original, description: "冒頭\n変更した本文\n末尾" },
+  });
+  checkDialog("YouTube側で変更があります", "上書きして適用");
+  await respond("Esc");
+  expect(ipc).toHaveBeenCalledTimes(3);
+  expect(sections(0)).toEqual(["冒頭", "変更した本文", "末尾"]);
+});
+
 it("requires fresh consent on a second change and preserves the remote-only title", async () => {
   edit("draft-body-0", "編集中");
   const again = { ...latest, title: "再変更" };
