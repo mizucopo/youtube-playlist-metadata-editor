@@ -45,6 +45,46 @@ it("allows a manual update check from the running version when Google is offline
   expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "check_update")).toHaveLength(2);
 });
 
+it.each([null, new Error("offline")])(
+  "defers the manual notice while the Google credential dialog is open (%s)",
+  async (result) => {
+    const updater =
+      await vi.importActual<typeof import("../src/lib/updater.js")>("../src/lib/updater.js");
+    vi.mocked(startUpdater).mockImplementationOnce(updater.startUpdater);
+    vi.mocked(getVersion).mockResolvedValueOnce("4.5.6");
+    let checks = 0;
+    let respond!: () => void;
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command !== "check_update") return { status: "disconnected" };
+      if (++checks === 1) return null;
+      return new Promise((resolve, reject) => {
+        respond = () => (result instanceof Error ? reject(result) : resolve(result));
+      });
+    });
+    await import("../src/main.js");
+    await vi.waitFor(() =>
+      expect(document.querySelector<HTMLButtonElement>("#account-button")?.disabled).toBe(false),
+    );
+    document.querySelector<HTMLButtonElement>(".gui-version button")!.click();
+    document.querySelector<HTMLButtonElement>("#account-button")!.click();
+    const focus = document.activeElement;
+    respond();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.querySelector(".gui-notice[open]")).toBeNull();
+    expect(document.activeElement).toBe(focus);
+    document.querySelector<HTMLButtonElement>("#cancel-connect")!.click();
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("OK"));
+    const notice = document.querySelector(".gui-notice[open]")!;
+    expect(notice.textContent).toContain(
+      result instanceof Error ? "バージョンを確認できませんでした" : "最新版を使用しています",
+    );
+    notice.querySelector("button")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(checks).toBe(2);
+  },
+);
+
 it("keeps Google connection available if the version cannot be read", async () => {
   vi.mocked(getVersion).mockRejectedValueOnce(new Error("unavailable"));
   vi.mocked(invoke).mockResolvedValueOnce({ status: "disconnected" });
