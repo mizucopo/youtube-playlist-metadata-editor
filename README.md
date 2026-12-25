@@ -4,11 +4,9 @@ YouTubeのプレイリストを起点に動画・ライブのタイトルと概�
 
 ## ダウンロード
 
-<a name="旧識別子の配布版203-などからの切り替え"></a>
-<a name="旧識別子の配布版203などからの切り替え"></a>
-2.0.3 以前の配布版をお使いの方は、更新前に[旧識別子からの移行ガイド](docs/identifier-migration.md)をご確認ください。
+Apple Silicon 搭載の Mac では、[Homebrew でインストール](#macos-での起動)できます。
 
-[最新安定版の Assets](https://github.com/mizucopo/youtube-playlist-metadata-editor/releases/latest) から、端末に合う製品 ZIP をダウンロードし、新しいフォルダーに展開してください。「Source code」にはアプリが入っていません。
+ZIP を使う場合は、[最新安定版の Assets](https://github.com/mizucopo/youtube-playlist-metadata-editor/releases/latest) から端末に合う製品 ZIP をダウンロードし、新しいフォルダーに展開してください。「Source code」にはアプリが入っていません。
 
 | 端末と起動手順                          | ファイル名の末尾     |
 | --------------------------------------- | -------------------- |
@@ -17,13 +15,31 @@ YouTubeのプレイリストを起点に動画・ライブのタイトルと概�
 | [Windows（ARM64）](#windows-での起動)   | `-windows-arm64.zip` |
 | [Linux（x86_64）](#linuxx86_64での起動) | `-linux-x86_64.zip`  |
 
+<a name="旧識別子の配布版203-などからの切り替え"></a>
+<a name="旧識別子の配布版203などからの切り替え"></a>
+2.0.3 以前の配布版をお使いの方は、更新前に[旧識別子からの移行ガイド](docs/identifier-migration.md)をご確認ください。
+
 ## 起動と Google 接続
 
 お使いの端末の手順でアプリを起動し、[Google に接続](#google-に接続)します。
 
 ### macOS での起動
 
-ZIP を展開し、`.app` を開きます。初回起動時に開発元を確認できないと表示された場合は、上記の GitHub Releases から入手したことを確認し、Apple の案内「[Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)」を参照してください。
+**Homebrew（Apple Silicon Mac）** を使う場合は、ターミナルで次のコマンドを実行します。
+
+```sh
+brew install --cask mizucopo/tap/youtube-playlist-metadata-editor
+```
+
+Tap の追加が必要な場合は `brew tap mizucopo/tap` を実行してから再試行します。信頼の確認を求められたら、[配布元の Cask](https://github.com/mizucopo/homebrew-tap/blob/main/Casks/youtube-playlist-metadata-editor.rb) を確認し、表示された `brew trust` の案内に従ってください。
+
+インストール後は、Finder の「アプリケーション」フォルダーから `YouTube Playlist Metadata Editor.app` を開きます。
+
+**ZIP** を使う場合は、展開したフォルダーの `.app` を開きます。
+
+初回起動時に開発元を確認できないと表示された場合は、上記の Cask または GitHub Releases から入手したことを確認し、Apple の案内「[Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)」に従ってください。
+
+起動したら、[Google に接続](#google-に接続)します。
 
 ### Windows での起動
 
@@ -58,7 +74,7 @@ chmod +x playlist-editor.AppImage
 
 1. Google Cloud プロジェクトで YouTube Data API v3 を有効にし、OAuth の同意画面を設定します。テスト公開のプロジェクトでは、接続する Google アカウントをテストユーザーに追加します。[OAuth クライアントの作成手順](https://developers.google.com/identity/protocols/oauth2/native-app)
 2. 「デスクトップ アプリ」タイプの OAuth クライアントを作成し、JSON をダウンロードします。
-3. 起動したアプリの「Google に接続」から JSON を選択し、既定のブラウザーで編集するチャンネルへのアクセスを許可します。
+3. アプリの「Google に接続」で JSON を選択し、「ブラウザーで認証」を押します。既定のブラウザーで編集するチャンネルへのアクセスを許可します。
 
 接続をやり直すには、アプリの「Google に接続」で「キャンセル」を押すか、Esc キーを押します。ファイル選択中は先に選択画面を閉じ、ブラウザーで認証中はアプリに戻って操作してください。キャンセルしてもブラウザーのタブは閉じず、既存のアクセス許可や下書き、最終回の設定はそのままです。
 
@@ -118,11 +134,16 @@ YouTube の「動画の言語」が「該当なし」（`zxx`）のときだけ�
 
 ## バージョンの確認と更新
 
-### 旧版からの初回更新
+未適用の下書きは終了時に消えます。更新前に、残したい内容をテキストファイルなどにコピーしてください。
 
-「更新して再起動」を使っていた macOS・Linux 版では新しい配布方式の更新を検出できません。Windows も含め、初回は[ダウンロード](#ダウンロード)の手順で製品 ZIP を取得してください。Homebrew で導入した場合は引き続き Homebrew から更新できます。
+### Homebrew で更新する
 
-未適用の下書きは終了時に消えます。残したい内容をテキストファイルなどにコピーしてから旧版を終了し、展開先のアプリ（Mac は `.app`、Windows は `.exe`、Linux は `.AppImage`）を起動します。画面右下のバージョンと、設定が引き継がれたことを確認してください。
+Homebrew でインストールした場合は、アプリを終了してから次のコマンドを実行します。
+
+```sh
+brew update
+brew upgrade --cask mizucopo/tap/youtube-playlist-metadata-editor
+```
 
 ### アプリから更新を確認する
 
@@ -130,7 +151,11 @@ YouTube の「動画の言語」が「該当なし」（`zxx`）のときだけ�
 
 手動で確認するには、メイン画面の右下にあるバージョンをクリックするか、Tab キーで選んで Enter または Space を押します。「あとで」または Esc で案内を閉じられます。「このバージョンはスキップ」を選んだ版も手動で確認できます。
 
-「ダウンロード」を押し、製品 ZIP の保存先を選びます。保存後は上記と同じ手順で展開して起動してください。アプリの置き換えや再起動は自動では行いません。[更新画面の詳しい操作](docs/tauri-updater.md)
+「ダウンロード」を押し、製品 ZIP の保存先を選びます。保存後は旧版を終了し、ZIP を新しいフォルダーに展開して[端末に合う手順で起動](#起動と-google-接続)してください。アプリの置き換えや再起動は自動では行いません。[更新画面の詳しい操作](docs/tauri-updater.md)
+
+### 旧版からの初回更新
+
+「更新して再起動」を使っていた macOS・Linux 版では新しい配布方式の更新を検出できません。ZIP 版は Windows も含め、初回は[手動更新の手順](docs/tauri-updater.md#旧版から初めて移行する利用者へ)に従ってください。起動後、画面右下のバージョンと、設定が引き継がれたことを確認してください。
 
 ## ソースからの起動
 
