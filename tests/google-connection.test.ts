@@ -4,11 +4,14 @@ import { readFileSync } from "node:fs";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, it, vi } from "vitest";
+import { readFinalVideo, saveFinalVideo } from "../src/lib/playlist-settings.js";
+import { installDialogMethods } from "./dialog.js";
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "1.0.0" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../src/lib/updater.js", () => ({ startUpdater: () => vi.fn() }));
 
+installDialogMethods();
 const ipc = vi.mocked(invoke);
 const credentials = { client_id: "test-client", client_secret: "test-secret" };
 const actions = ["Esc", "キャンセル"] as const;
@@ -30,14 +33,6 @@ beforeEach(async () => {
   connect = document.querySelector("#connect-button")!;
   cancel = document.querySelector("#cancel-connect")!;
   error = document.querySelector("#credentials-error")!;
-  // jsdom exposes the open attribute but lacks the native dialog methods.
-  dialog.showModal = () => {
-    dialog.open = true;
-  };
-  dialog.close = () => {
-    dialog.open = false;
-    dialog.dispatchEvent(new Event("close"));
-  };
   ipc.mockReset().mockResolvedValue(undefined).mockResolvedValueOnce({ status: "disconnected" });
   await import("../src/main.js");
   ipc.mockClear();
@@ -80,6 +75,46 @@ function dismiss(action: (typeof actions)[number]) {
   expect(localStorage.getItem("final-video:list")).toBe("original");
   expect(localStorage.getItem("saved-google-connection")).toBeNull();
 }
+
+it("restores only the current channel's final video after disconnect and reauthorization", async () => {
+  const final = document.querySelector<HTMLSelectElement>("#final-video")!;
+  const choose = () =>
+    document.querySelector<HTMLButtonElement>("#playlist-options button")!.click();
+  async function connectAndLoad(id: string) {
+    ipc
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ id, title: "チャンネル" })
+      .mockResolvedValueOnce([{ id: "list", title: "リスト" }])
+      .mockResolvedValueOnce({ id: "list", items: [] });
+    selectFile();
+    submit();
+    await nextTurn();
+    choose();
+    await nextTurn();
+  }
+
+  saveFinalVideo("other", "list", "other-final");
+  await connectAndLoad("mine");
+  expect(final.value).toBe("original");
+  expect(readFinalVideo("mine", "list")).toBe("original");
+  account.click();
+  document.querySelector<HTMLButtonElement>(".gui-confirm .gui-danger")!.click();
+  await nextTurn();
+  expect(final.value).toBe("");
+  account.click();
+  await connectAndLoad("other");
+  expect(final.value).toBe("other-final");
+
+  ipc.mockRejectedValueOnce({ status: "reauthorize" });
+  choose();
+  await nextTurn();
+  expect(final.value).toBe("");
+  account.click();
+  await connectAndLoad("mine");
+  expect(final.value).toBe("original");
+  expect(readFinalVideo("other", "list")).toBe("other-final");
+});
 
 it.each(actions)("distinguishes file picker cancellation from %s in the app", (action) => {
   input.dispatchEvent(new Event("cancel", { bubbles: true }));
@@ -168,6 +203,7 @@ it.each([
     expect(document.querySelector("#account-name")?.textContent).toContain("再試行");
     expect(document.querySelector("#playlist-options button")?.textContent).toBe("リスト");
     expect(localStorage.getItem("saved-google-connection")).toBe("1");
+    expect(readFinalVideo("current", "list")).toBe("original");
   },
 );
 
