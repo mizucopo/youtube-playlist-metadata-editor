@@ -79,15 +79,13 @@ export function saveFinalVideo(
   owned?: ReadonlySet<string>,
 ): void {
   const key = finalVideoPrefix(channelId) + playlistId;
-  if (videoId !== null) {
-    localStorage.setItem(key, videoId);
-    return;
-  }
-  // An explicit clear must also survive a previously failed migration.
+  // If migration failed, retire the legacy value only after saving its replacement
+  // or when the owner explicitly clears the selection.
+  if (videoId !== null) localStorage.setItem(key, videoId);
   if (owned && readLegacyFinalVideo(owned, playlistId)) {
     localStorage.removeItem(legacyFinalVideoKey(playlistId));
   }
-  localStorage.removeItem(key);
+  if (videoId === null) localStorage.removeItem(key);
 }
 
 export function migrateFinalVideos(channelId: string, owned: ReadonlySet<string>): void {
@@ -126,7 +124,7 @@ export function missingPlaylists(channelId: string, owned: ReadonlySet<string>):
   }
   const last = lastPlaylistId(channelId);
   if (last) ids.add(last);
-  return [...ids].filter((id) => !owned.has(id));
+  return [...ids].filter((id) => validId.test(id) && !owned.has(id));
 }
 
 export function forgetPlaylist(channelId: string, playlistId: string): void {

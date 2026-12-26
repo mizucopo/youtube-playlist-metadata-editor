@@ -117,6 +117,29 @@ it("leaves the legacy value available for retry when migration fails", () => {
   expect(readFinalVideo("channel", "A")).toBe("video");
 });
 
+it("keeps malformed keys out of deletion checks so they cannot block valid IDs", () => {
+  const unknown = "playlist-final-video:channel:unknown:old";
+  localStorage.setItem(unknown, "untouched");
+  saveFinalVideo("channel", "A", "video");
+  expect(missingPlaylists("channel", new Set())).toEqual(["A"]);
+  expect(localStorage.getItem(unknown)).toBe("untouched");
+});
+
+it("retires an unmigrated value only after its owner successfully saves a replacement", () => {
+  const owned = new Set(["A"]);
+  localStorage.setItem("final-video:A", "old");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  expect(() => saveFinalVideo("channel", "A", "new", owned)).toThrow("full");
+  write.mockRestore();
+  expect(localStorage.getItem("final-video:A")).toBe("old");
+  saveFinalVideo("channel", "A", "new", owned);
+  expect(readFinalVideo("channel", "A")).toBe("new");
+  migrateFinalVideos("other", owned);
+  expect(readFinalVideo("other", "A")).toBeNull();
+});
+
 it("limits cleanup to this channel and keeps a newer selection and unowned legacy data", () => {
   const custom = { header: "冒頭", footer: "末尾" };
   localStorage.setItem("final-video:A", "video");
