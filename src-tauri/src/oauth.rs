@@ -425,6 +425,28 @@ mod tests {
     }
 
     #[test]
+    fn authorization_opens_google_and_propagates_browser_failure() {
+        tauri::async_runtime::block_on(async {
+            let credentials = Credentials {
+                client_id: "client".into(),
+                client_secret: "secret".into(),
+            };
+            let result = authorize(&Client::new(), credentials, |url| {
+                let url = Url::parse(url).unwrap();
+                assert_eq!(
+                    url.origin().ascii_serialization(),
+                    "https://accounts.google.com"
+                );
+                assert_eq!(url.path(), "/o/oauth2/v2/auth");
+                assert!(!url.query_pairs().any(|(key, _)| key == "client_secret"));
+                Err("browser failed".into())
+            })
+            .await;
+            assert_eq!(result.err().as_deref(), Some("browser failed"));
+        });
+    }
+
+    #[test]
     fn cancelling_browser_authorization_releases_the_callback_listener() {
         tauri::async_runtime::block_on(async {
             let (opened, port) = tokio::sync::oneshot::channel();

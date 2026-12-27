@@ -2,18 +2,33 @@ mod grant;
 
 use grant::GrantStore;
 pub(crate) use grant::{Credentials, STORAGE_ERROR, StoredGrant, lock};
-use keyring::Entry;
+
+#[cfg(not(target_os = "linux"))]
+fn entry(service: &str, account: &str) -> keyring::Result<keyring::Entry> {
+    keyring::Entry::new(service, account)
+}
+
+#[cfg(target_os = "linux")]
+fn entry(service: &str, account: &str) -> keyring_core::Result<keyring_core::Entry> {
+    use keyring_core::api::CredentialStoreApi;
+    use std::collections::HashMap;
+    use zbus_secret_service_keyring_store::Store;
+
+    // Match keyring 3's lookup attributes and MIME type for the JSON grant.
+    let modifiers = HashMap::from([("target", "default"), ("secret-content-type", "text/plain")]);
+    Store::new()?.build(service, account, Some(&modifiers))
+}
 
 pub(crate) async fn load() -> Result<Option<StoredGrant>, &'static str> {
-    GrantStore(Entry::new).load().await
+    GrantStore(entry).load().await
 }
 
 pub(crate) async fn save(grant: &StoredGrant) -> Result<(), &'static str> {
-    GrantStore(Entry::new).save(grant).await
+    GrantStore(entry).save(grant).await
 }
 
 pub(crate) async fn clear() -> Result<(), &'static str> {
-    GrantStore(Entry::new).clear().await
+    GrantStore(entry).clear().await
 }
 
 #[cfg(test)]
