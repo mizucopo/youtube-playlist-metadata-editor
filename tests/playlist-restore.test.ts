@@ -8,8 +8,10 @@ import { installDialogMethods } from "./dialog.js";
 import {
   defaultTemplate,
   lastPlaylistId,
+  readFinalVideo,
   readTemplate,
   rememberPlaylist,
+  saveFinalVideo,
   saveTemplate,
 } from "../src/lib/playlist-settings.js";
 
@@ -30,6 +32,8 @@ beforeEach(() => {
   localStorage.clear();
   rememberPlaylist("mine", "A");
   saveTemplate("mine", "A", custom);
+  saveFinalVideo("mine", "A", "final-a");
+  localStorage.setItem("final-video:unknown", "legacy");
 });
 
 function expectUnselected() {
@@ -39,13 +43,28 @@ function expectUnselected() {
   );
   expect(lastPlaylistId("mine")).toBe("A");
   expect(readTemplate("mine", "A")).toEqual(custom);
+  expect(readFinalVideo("mine", "A")).toBe("final-a");
+  expect(readFinalVideo("mine", "unknown")).toBeNull();
+  expect(localStorage.getItem("final-video:unknown")).toBe("legacy");
 }
 
 it.each(["disconnected", "reauthorize", "retry"])("keeps settings on %s", async (status) => {
+  localStorage.setItem("saved-google-connection", "1");
   ipc.mockResolvedValueOnce({ status });
   await import("../src/main.js");
   expect(ipc.mock.calls).toEqual([["restore_google"]]);
   expectUnselected();
+});
+
+it("restores the last playlist's final video on startup even if it is no longer listed", async () => {
+  saveFinalVideo("other", "A", "other-final");
+  ipc
+    .mockResolvedValueOnce(connected)
+    .mockResolvedValueOnce([choice])
+    .mockResolvedValueOnce({ id: "A", items: [] });
+  await import("../src/main.js");
+  await nextTurn();
+  expect(document.querySelector<HTMLSelectElement>("#final-video")!.value).toBe("final-a");
 });
 
 it("keeps settings without checking deletion if pagination fails", async () => {
@@ -72,6 +91,7 @@ it("waits for access and falls back to the picker if loading the previous playli
   expect(document.querySelector<HTMLTextAreaElement>("#template-header")!.value).toBe(
     custom.header,
   );
+  expect(document.querySelector<HTMLSelectElement>("#final-video")!.value).toBe("final-a");
 });
 
 it.each(["unknown", "offline"])(
@@ -79,6 +99,8 @@ it.each(["unknown", "offline"])(
   async (status) => {
     saveTemplate("mine", "B", custom);
     saveTemplate("other", "D", custom);
+    saveFinalVideo("mine", "B", "final-b");
+    saveFinalVideo("other", "E", "final-e");
     ipc.mockResolvedValueOnce(connected).mockResolvedValueOnce([{ ...choice, id: "B" }]);
     if (status === "unknown") ipc.mockResolvedValueOnce(false);
     else ipc.mockRejectedValueOnce("offline");
@@ -90,6 +112,7 @@ it.each(["unknown", "offline"])(
     expect(document.querySelector("#playlist-options button")).toBeNull();
     expectUnselected();
     expect(readTemplate("mine", "B")).toEqual(custom);
+    expect(readFinalVideo("mine", "B")).toBe("final-b");
     expect(ipc.mock.calls.slice(2)).toEqual([
       ["confirm_playlist_deleted", { channelId: "mine", playlistId: "A" }],
     ]);
@@ -119,6 +142,8 @@ it("ignores deletion checks that complete after disconnect", async () => {
 });
 
 it("removes a confirmed deletion without clearing a newer selection", async () => {
+  saveFinalVideo("mine", "B", "final-b");
+  saveFinalVideo("other", "A", "other-final");
   let confirm!: (deleted: boolean) => void;
   const pending = new Promise<boolean>((resolve) => {
     confirm = resolve;
@@ -136,4 +161,7 @@ it("removes a confirmed deletion without clearing a newer selection", async () =
   await nextTurn();
   expect(lastPlaylistId("mine")).toBe("B");
   expect(readTemplate("mine", "A")).toEqual(defaultTemplate);
+  expect(readFinalVideo("mine", "A")).toBeNull();
+  expect(readFinalVideo("other", "A")).toBe("other-final");
+  expect(document.querySelector<HTMLSelectElement>("#final-video")!.value).toBe("final-b");
 });

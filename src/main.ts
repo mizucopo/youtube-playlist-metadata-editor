@@ -23,10 +23,14 @@ import {
   defaultTemplate,
   forgetPlaylist,
   lastPlaylistId,
+  migrateFinalVideos,
   missingPlaylists,
+  readFinalVideo,
+  readLegacyFinalVideo,
   readTemplate,
   rememberPlaylist,
   sameTemplate,
+  saveFinalVideo,
   saveTemplate,
 } from "./lib/playlist-settings.js";
 import { mountGui } from "./lib/tauri-gui.js";
@@ -44,7 +48,7 @@ type Playlist = { id: string; items: PlaylistItem[] };
 type PlaylistChoice = { id: string; title: string };
 type PlaylistChoices =
   | { status: "idle" | "loading" }
-  | { status: "ready"; items: PlaylistChoice[] }
+  | { status: "ready"; items: PlaylistChoice[]; owned: ReadonlySet<string> }
   | { status: "error"; message: string };
 type ApplyResult = { kind: "saved" | "conflict"; metadata: Metadata };
 type Outcome = "saved" | "failed" | "conflict";
@@ -81,10 +85,9 @@ function tooLong(text: string): boolean {
   return text.length > 5000 || (text.length * 3 > 5000 && encoder.encode(text).length > 5000);
 }
 
-const finalVideoStoragePrefix = "final-video:";
 const savedGoogleConnectionKey = "saved-google-connection";
 const reauthorizationNotice =
-  "Google の接続が失効したため、未適用の下書きと最終回の設定を消去しました。「Google に接続」から再ログインしてください。";
+  "Google の接続が失効したため、未適用の下書きを消去しました。プレイリストの設定は端末に残っています。「Google に接続」から再ログインしてください。";
 const privacyLabel = {
   public: "公開済み",
   unlisted: "限定公開",
@@ -840,7 +843,8 @@ function templatesChanged(): void {
 
 const templateKeys = ["previousFormat", "nextFormat", "header", "footer"] as const;
 
-function restoreTemplate(result: Playlist | null): void {
+function restorePlaylistSettings(result: Playlist | null): void {
+  finalVideoId = null;
   loadedTemplate = defaultTemplate;
   templateSaveFailed = false;
   templateError.hidden = true;
@@ -850,6 +854,16 @@ function restoreTemplate(result: Playlist | null): void {
     } catch {
       templateError.textContent = "概要欄テンプレートを読み取れないため、初期値を表示しています。";
       templateError.hidden = false;
+    }
+    try {
+      finalVideoId = readFinalVideo(channel.id, result.id);
+      if (finalVideoId === null && playlistChoices.status === "ready") {
+        finalVideoId = readLegacyFinalVideo(playlistChoices.owned, result.id);
+        if (finalVideoId)
+          displayNotice("最終回の設定を移行できませんでした。旧設定を使用しています。", true);
+      }
+    } catch {
+      displayNotice("最終回の設定を読み取れませんでした。", true);
     }
   }
   template = { ...loadedTemplate };
@@ -1153,16 +1167,10 @@ async function saveBatch(failedOnly: boolean): Promise<void> {
 function setPlaylist(result: Playlist | null): void {
   const previous = result && playlist?.id === result.id ? new Map(drafts) : null;
   playlist = result;
-  restoreTemplate(result);
+  restorePlaylistSettings(result);
   drafts.clear();
   occurrences.clear();
-  finalVideoId = null;
   if (result) {
-    try {
-      finalVideoId = localStorage.getItem(finalVideoStoragePrefix + result.id);
-    } catch {
-      displayNotice("最終回の設定を読み取れませんでした。", true);
-    }
     for (const [index, item] of result.items.entries()) {
       const { videoId } = item;
       if (!videoId) continue;
@@ -1199,12 +1207,9 @@ function resetGoogleConnection(message = "", cleanupPending = false): void {
   playlistSearch.value = "";
   setPlaylist(null);
   try {
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(finalVideoStoragePrefix)) localStorage.removeItem(key);
-    }
     localStorage.removeItem(savedGoogleConnectionKey);
   } catch {
-    displayNotice(`${message} 最終回の設定を消去できませんでした。`.trimStart(), true);
+    displayNotice(`${message} Google の接続状態を端末に保存できませんでした。`.trimStart(), true);
     return;
   }
   displayNotice(message, Boolean(message));
@@ -1326,8 +1331,13 @@ async function loadOwnedPlaylists(restoreLast = false): Promise<void> {
     return;
   }
   if (channel !== account) return;
-  playlistChoices = { status: "ready", items };
   const owned = new Set(items.map(({ id }) => id));
+  playlistChoices = { status: "ready", items, owned };
+  try {
+    migrateFinalVideos(account.id, owned);
+  } catch {
+    displayNotice("最終回の設定を移行できませんでした。", true);
+  }
   try {
     const last = restoreLast && lastPlaylistId(account.id);
     if (last && owned.has(last)) void selectPlaylist(last);
@@ -1422,7 +1432,7 @@ async function toggleAccount(): Promise<void> {
   if (
     !(await confirmAction(
       "Google の接続を解除",
-      "Google Cloud プロジェクトへのアクセス許可を取り消します。未適用の下書きと最終回の設定を消去します。保存済みの概要欄テンプレートと前回の選択は端末に残ります。",
+      "Google Cloud プロジェクトへのアクセス許可を取り消し、未適用の下書きを消去します。保存済みの概要欄テンプレート、最終回の設定、前回の選択は端末に残ります。",
       "許可を取り消す",
       { danger: true },
     ))
@@ -1537,12 +1547,10 @@ playlistSearch.addEventListener("input", renderPlaylistChoices);
 playlistRetry.addEventListener("click", () => void loadOwnedPlaylists());
 for (const key of templateKeys) bindTemplate(key);
 finalSelect.addEventListener("change", () => {
-  if (!playlist) return;
+  if (!channel || !playlist || playlistChoices.status !== "ready") return;
   finalVideoId = finalSelect.value || null;
-  const key = finalVideoStoragePrefix + playlist.id;
   try {
-    if (finalVideoId) localStorage.setItem(key, finalVideoId);
-    else localStorage.removeItem(key);
+    saveFinalVideo(channel.id, playlist.id, finalVideoId, playlistChoices.owned);
   } catch {
     displayNotice("最終回の設定を保存できませんでした。", true);
   }

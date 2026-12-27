@@ -38,6 +38,12 @@ function edit(id: string, value: string) {
   field(id).dispatchEvent(new Event("input"));
 }
 
+function selectFinalVideo(value: string) {
+  const select = document.querySelector<HTMLSelectElement>("#final-video")!;
+  select.value = value;
+  select.dispatchEvent(new Event("change"));
+}
+
 function expectCurrentPlaylist(id: string) {
   const current = document.querySelectorAll('#playlist-options button[aria-current="true"]');
   expect(current).toHaveLength(1);
@@ -145,6 +151,62 @@ it("keeps selections and templates separate across channels with the same name",
   edit("template-header", "別のチャンネル");
   await startEditor();
   expect(template()).toEqual(["元のチャンネル", ""]);
+});
+
+it("restores the final video per playlist and regenerates links when cleared", async () => {
+  selectFinalVideo("b");
+  ipc.mockResolvedValueOnce(playlist("other"));
+  choose(1);
+  await nextTurn();
+  expect(document.querySelector("#new-item article")).not.toBeNull();
+  selectFinalVideo("a");
+  ipc.mockResolvedValueOnce(playlist("list"));
+  choose(0);
+  await nextTurn();
+  await startEditor();
+  expect(document.querySelector<HTMLSelectElement>("#final-video")!.value).toBe("b");
+  expect(document.querySelector("#new-item article")).toBeNull();
+  expect(description(1)).toBe("本文2");
+  generate();
+  expect(description(1)).toBe("前の動画：https://youtu.be/a\n本文2");
+  selectFinalVideo("");
+  expect(row(1).textContent).toContain("再作成");
+  expect(document.querySelector("#new-item article")).not.toBeNull();
+  generate();
+  expect(description(1)).toBe("前の動画：https://youtu.be/a\n次の動画：https://youtu.be/c\n本文2");
+  await startEditor();
+  expect(document.querySelector<HTMLSelectElement>("#final-video")!.value).toBe("");
+});
+
+it("uses a failed final video edit for drafts and restores the last successful save", async () => {
+  selectFinalVideo("a");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("full", "QuotaExceededError");
+  });
+  selectFinalVideo("b");
+  write.mockRestore();
+  expect(document.querySelector("#notice")?.textContent).toContain("最終回の設定を保存できません");
+  generate();
+  expect(description(1)).toBe("前の動画：https://youtu.be/a\n本文2");
+  await startEditor();
+  expect(document.querySelector<HTMLSelectElement>("#final-video")!.value).toBe("a");
+});
+
+it("keeps the owned final video usable if migration runs out of space, until explicitly cleared", async () => {
+  localStorage.setItem("final-video:list", "b");
+  const set = Storage.prototype.setItem;
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+    if (value === "b") throw new DOMException("full", "QuotaExceededError");
+    set.call(localStorage, key, value);
+  });
+  await startEditor();
+  write.mockRestore();
+  expect(document.querySelector<HTMLSelectElement>("#final-video")!.value).toBe("b");
+  expect(document.querySelector("#notice")?.textContent).toContain("移行できません");
+  expect(localStorage.getItem("final-video:list")).toBe("b");
+  selectFinalVideo("");
+  await startEditor();
+  expect(document.querySelector<HTMLSelectElement>("#final-video")!.value).toBe("");
 });
 
 it("warns on a failed save and protects edits until a later input succeeds", async () => {
