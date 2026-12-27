@@ -13,7 +13,6 @@ use reqwest::Client;
 use serde::Serialize;
 use tauri::{Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
 use youtube::{ApiError, ApplyResult, Channel, Metadata, Playlist, PlaylistChoice, VideoDetails};
 
@@ -150,6 +149,10 @@ fn cancel_google_connection(state: State<'_, AppState>, attempt_id: u32) {
 
 const ALREADY_CONNECTED: &str = "接続中です。チャンネルを切り替えるには先に切断してください。";
 
+fn open_browser(url: &str) -> Result<(), String> {
+    open::that_detached(url).map_err(|_| "既定のブラウザーを開けませんでした。".into())
+}
+
 #[tauri::command]
 async fn connect_google(
     app: tauri::AppHandle,
@@ -167,12 +170,7 @@ async fn connect_google(
                     return Err(ALREADY_CONNECTED.into());
                 }
             }
-            let session = oauth::authorize(&state.client, credentials, |url| {
-                app.opener()
-                    .open_url(url, None::<&str>)
-                    .map_err(|_| "既定のブラウザーを開けませんでした。".into())
-            })
-            .await?;
+            let session = oauth::authorize(&state.client, credentials, open_browser).await?;
             let channel = youtube::channel(&state.client, session.current_token())
                 .await
                 .map_err(|error| error.message().to_owned())?;
@@ -307,11 +305,9 @@ async fn load_playlist(
 }
 
 #[tauri::command]
-async fn open_video(app: tauri::AppHandle, video_id: String, studio: bool) -> Result<(), String> {
+async fn open_video(video_id: String, studio: bool) -> Result<(), String> {
     let url = youtube::video_url(&video_id, studio)?;
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|_| "既定のブラウザーを開けませんでした。".into())
+    open_browser(&url)
 }
 
 #[tauri::command]
@@ -424,7 +420,6 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_opener::init())
         .manage(AppState {
             client,
             google: Mutex::new(GoogleState::default()),

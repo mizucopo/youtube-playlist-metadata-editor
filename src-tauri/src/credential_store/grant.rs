@@ -4,6 +4,8 @@ use std::{
 };
 
 use keyring::{Entry, Error};
+#[cfg(target_os = "linux")]
+use keyring_core as keyring;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
