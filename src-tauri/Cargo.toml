@@ -22,7 +22,7 @@ tauri-build = { version = "~2.8.0", features = [] }
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
 base64 = "0.23"
-keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
 rand = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
@@ -32,9 +32,15 @@ sha2 = "0.11"
 tauri = { version = "~2.13.0", features = [] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "net", "sync", "time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring-core = "1.1"
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading"] }

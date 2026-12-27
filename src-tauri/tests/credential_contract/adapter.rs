@@ -5,7 +5,11 @@ mod grant;
 
 use super::Platform;
 use grant::{Credentials, GrantStore, StoredGrant};
-use keyring::{Entry, Error, credential::CredentialApi};
+#[cfg(not(target_os = "linux"))]
+use keyring::credential::CredentialApi;
+use keyring::{Entry, Error};
+#[cfg(target_os = "linux")]
+use keyring_core::{self as keyring, api::CredentialApi};
 use std::{
     collections::HashMap,
     sync::{Arc, Barrier, Condvar, Mutex},
@@ -89,6 +93,16 @@ impl CredentialApi for FakeEntry {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
+    #[cfg(target_os = "linux")]
+    fn get_credential(&self) -> keyring::Result<Option<Arc<keyring::Credential>>> {
+        Ok(None)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn get_specifiers(&self) -> Option<(String, String)> {
+        Some((self.key.1.clone(), self.key.2.clone()))
+    }
 }
 
 #[derive(Clone)]
@@ -133,11 +147,16 @@ impl Harness {
             } else {
                 account.to_owned()
             };
-            Ok(Entry::new_with_credential(Box::new(FakeEntry {
+            let credential = FakeEntry {
                 memory,
                 platform,
                 key: (scope, service.to_owned(), account),
-            })))
+            };
+            #[cfg(target_os = "linux")]
+            let credential = Arc::new(credential);
+            #[cfg(not(target_os = "linux"))]
+            let credential = Box::new(credential);
+            Ok(Entry::new_with_credential(credential))
         })
     }
 
@@ -295,7 +314,13 @@ impl Harness {
 
 #[test]
 fn google_grant_uses_tauri_identifier_and_preserves_wire_format() {
-    let mut harness = Harness::new(Platform::Macos);
+    for platform in [Platform::Macos, Platform::Windows, Platform::Linux] {
+        check_google_grant(platform);
+    }
+}
+
+fn check_google_grant(platform: Platform) {
+    let mut harness = Harness::new(platform);
     let config: serde_json::Value =
         serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
     let service = config["identifier"].as_str().unwrap();
@@ -312,7 +337,17 @@ fn google_grant_uses_tauri_identifier_and_preserves_wire_format() {
         harness.get("provider-a").unwrap().as_deref(),
         Some("secret")
     );
-    harness.set("provider-b", Some("rotated")).unwrap();
+    // Unlike the contract's two-account Windows fixture, Google uses one grant.
+    let mut grant = block_on(harness.store("provider-a").load())
+        .unwrap()
+        .unwrap();
+    assert_eq!(grant.refresh_token, "old");
+    grant.refresh_token = "rotated".into();
+    block_on(harness.store("provider-a").save(&grant)).unwrap();
+    harness.restart();
+    assert_eq!(harness.item_count(), 1);
     assert_eq!(harness.memory.lock().unwrap().items[&key],
         br#"{"credentials":{"client_id":"client","client_secret":"secret"},"refresh_token":"rotated"}"#);
+    block_on(harness.store("provider-a").clear()).unwrap();
+    assert_eq!(harness.item_count(), 0);
 }
