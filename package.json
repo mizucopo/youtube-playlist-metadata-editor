@@ -1,6 +1,6 @@
 {
   "name": "youtube-playlist-metadata-editor",
-  "version": "5.0.4",
+  "version": "5.0.5",
   "description": "YouTube Playlist Metadata Editor",
   "private": true,
   "type": "module",
