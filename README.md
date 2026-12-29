@@ -1,158 +1,84 @@
-# youtube-playlist-metadata-editor
+# YouTube Playlist Metadata Editor
 
-YouTubeのプレイリストを起点に動画・ライブのタイトルと概要欄を一括編集するデスクトップアプリ
+YouTube のプレイリスト順に動画・ライブを並べ、タイトルと概要欄を比較しながらまとめて編集するデスクトップアプリです。
 
-## ダウンロード
+## インストール
 
-Apple Silicon 搭載の Mac では、[Homebrew でインストール](#macos-での起動)できます。
-
-ZIP を使う場合は、[最新安定版の Assets](https://github.com/mizucopo/youtube-playlist-metadata-editor/releases/latest) から端末に合う製品 ZIP をダウンロードし、新しいフォルダーに展開してください。「Source code」にはアプリが入っていません。
-
-| 端末と起動手順                          | ファイル名の末尾     |
-| --------------------------------------- | -------------------- |
-| [Mac（Apple Silicon）](#macos-での起動) | `-macos-arm64.zip`   |
-| [Windows（x64）](#windows-での起動)     | `-windows-x64.zip`   |
-| [Windows（ARM64）](#windows-での起動)   | `-windows-arm64.zip` |
-| [Linux（x86_64）](#linuxx86_64での起動) | `-linux-x86_64.zip`  |
-
-## 起動と Google 接続
-
-お使いの端末の手順でアプリを起動し、[Google に接続](#google-に接続)します。
-
-### macOS での起動
-
-**Homebrew（Apple Silicon Mac）** を使う場合は、ターミナルで次のコマンドを実行します。
+Apple Silicon 搭載の Mac では Homebrew でインストールできます。Finder の「アプリケーション」から YouTube Playlist Metadata Editor を開きます。
 
 ```sh
 brew install --cask mizucopo/tap/youtube-playlist-metadata-editor
 ```
 
-Tap の追加が必要な場合は `brew tap mizucopo/tap` を実行してから再試行します。信頼の確認を求められたら、[配布元の Cask](https://github.com/mizucopo/homebrew-tap/blob/main/Casks/youtube-playlist-metadata-editor.rb) を確認し、表示された `brew trust` の案内に従ってください。
+ZIP を使う場合は、[最新安定版の Assets](https://github.com/mizucopo/youtube-playlist-metadata-editor/releases/latest) から下表の製品 ZIP をダウンロードし、新しいフォルダーに展開します。「Source code」はソースのアーカイブです。
 
-インストール後は、Finder の「アプリケーション」フォルダーから `YouTube Playlist Metadata Editor.app` を開きます。
+| 対応環境             | ZIP 名の末尾         | 起動するファイル |
+| -------------------- | -------------------- | ---------------- |
+| Mac（Apple Silicon） | `-macos-arm64.zip`   | `.app`           |
+| Windows（x64）       | `-windows-x64.zip`   | `.exe`           |
+| Windows（ARM64）     | `-windows-arm64.zip` | `.exe`           |
+| Linux（x86_64）      | `-linux-x86_64.zip`  | `.AppImage`      |
 
-**ZIP** を使う場合は、展開したフォルダーの `.app` を開きます。
+Windows には WebView2 Runtime、Linux には WebKitGTK 4.1 とデスクトップセッションが必要です。詳しい準備は索引の「OS 別の起動とソースからの実行」を参照してください。
 
-初回起動時に開発元を確認できないと表示された場合は、上記の Cask または GitHub Releases から入手したことを確認し、Apple の案内「[Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)」に従ってください。
+## 最初の編集
 
-起動したら、[Google に接続](#google-に接続)します。
+1. Google Cloud で YouTube Data API v3 を有効にし、「デスクトップ アプリ」用 OAuth クライアントの JSON を取得します。
+2. アプリ上部の「Google に接続」で JSON を選び、「ブラウザーで認証」を押します。編集するチャンネルへのアクセスを許可します。
+3. 「プレイリスト」で対象を選び、各動画の「編集後」でタイトルや概要欄を編集します。共通のヘッダーやフッターを付けるには「概要欄テンプレート」に入力し、「全件の下書きを作成」を押します。
+4. 編集は端末上の下書きです。「適用」または「変更のある N 件をまとめて適用」を押すと YouTube に保存されます。
 
-### Windows での起動
+未適用の下書きは終了時に消えます。更新・診断などでアプリを終了する前に、必要な内容をコピーしてください。手動の更新確認はメイン画面右下のバージョン表示から開けます。
 
-ZIP を展開し、`.exe` を開きます。起動には Microsoft Edge WebView2 Runtime が必要です。未インストールの場合は、[Microsoft の配布ページ](https://developer.microsoft.com/ja-jp/microsoft-edge/webview2/#download-section)にある「Evergreen ブートストラップ」からインストーラーを入手して実行してください。
+バグ報告や要望は [GitHub Issues](https://github.com/mizucopo/youtube-playlist-metadata-editor/issues) で受け付けています。
 
-### Linux（x86_64）での起動
+## ドキュメント
 
-Linux 版は Ubuntu 22.04 x86_64 でビルドしています。実行にはデスクトップセッションと WebKitGTK 4.1、GTK 3、D-Bus が必要です。Google への接続には、既定の Web ブラウザーと Secret Service 対応の資格情報ストアが必要です。
+### 利用とトラブル対応
 
-Ubuntu 22.04 では、次のコマンドで起動に必要なパッケージをインストールします。
+- [OS 別の起動とソースからの実行](docs/installation.md)
+- [Google 接続の設定・復元・解除](docs/google-connection.md)
+- [プレイリストの編集・概要欄テンプレート・保存競合](docs/playlist-editing.md)
+  - [個別適用時の HTTP 応答の診断](docs/apply-diagnostics.md)
+- [アプリの更新画面と配布 ZIP の保存](docs/tauri-updater.md)
 
-```bash
-sudo apt update
-sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 libdbus-1-3 xdg-utils libfuse2
-```
+### 開発と検証
 
-- **Secret Service 対応のストアがある場合**は追加インストール不要です。ログイン中のデスクトップでストアのロックを解除してください。
-- **ストアがない場合**は、`sudo apt install gnome-keyring seahorse` で [GNOME Keyring](https://packages.ubuntu.com/en/jammy/gnome-keyring) と管理ツールをインストールし、デスクトップにログインし直します。
+- [言語・ツール設定と製品側で管理する範囲](docs/language-configuration.md)
+  - [TypeScript と Tauri の品質チェック](.codex/languages/typescript.md)
+  - [Rust ツールチェーンとロックファイル](.codex/languages/rust.md)
+- [Tauri の画面・ダイアログ・キーボード操作の共通部品](docs/tauri-gui.md)
+- [OS の資格情報ストアと保管の契約テスト](docs/tauri-credentials.md)
+- [PR でのネイティブビルドと ZIP 起動検証](docs/native-pr-checks.md)
+- [依存関係のセキュリティ検査](docs/security-checks.md)
 
-  ログイン後に「パスワードと鍵」（`seahorse`）を開きます。既定のキーリング（通常は「ログイン」）の横に閉じた南京錠があれば、クリックして[ロックを解除](https://help.gnome.org/seahorse/keyring-unlock.html)します。キーリングがなければ「＋」からパスワード付きのキーリングを作成し、右クリックで既定に設定します。
+### 変更の進め方
 
-ZIP 内の AppImage を自分が書き込めるフォルダーに展開し、`playlist-editor.AppImage` に名前を変えます。同じデスクトップセッションの端末から、保存先のフォルダーで次のコマンドを実行します。
+- [エージェントの作業ルール](AGENTS.md)
+  - [用語と設計資料の扱い](docs/agents/domain.md)
+  - [作業範囲から選ぶ Codex スキル](docs/agents/skills.md)
+    - [Copier のローカル適用](.agents/skills/mz-apply-copier-template/SKILL.md)
+    - [Copier の定例更新 PR](.agents/skills/mzz-apply-copier-pr/SKILL.md)
+      - [テンプレート更新のレビュー指摘を追跡する手順](.agents/skills/mzz-apply-copier-pr/references/review-issue-cycle.md)
+    - [通常の実装 PR の完了手順](.agents/skills/mzz-finish-pr/SKILL.md)
+      - [PR 差分の自己レビュー](.agents/skills/mzz-finish-pr/references/candidate-review.md)
+      - [GitHub レビューの依頼と対応](.agents/skills/mzz-finish-pr/references/github-review-cycle.md)
+    - [コミットを作成するスキル](.agents/skills/mz-commit/SKILL.md)
+    - [既存コミットから PR を作成するスキル](.agents/skills/mz-create-pr/SKILL.md)
+  - [README と文書の整理方針](docs/agents/readme.md)
+- [Issue の運用と着手条件](docs/agents/issue-tracker.md)
+  - [Issue と PR のラベルの用途](docs/agents/triage-labels.md)
+- [PR の運用とリリース分類](CONTRIBUTING.md)
+  - [コミットの形式と手順](docs/agents/commits.md)
+  - [既存コミットから PR を作成する手順](docs/agents/create-pr.md)
+    - [公開判断・分類ラベル・完了条件](.agents/skills/mz-create-pr/references/release-classification.md)
+    - [PR のタイトル・本文・分類の更新](.agents/skills/mzz-finish-pr/references/pr-metadata.md)
+    - [PR 本文のひな形](.github/pull_request_template.md)
+  - [必須 CI と Codex レビューの確認](docs/agents/codex-review.md)
 
-```bash
-chmod +x playlist-editor.AppImage
-./playlist-editor.AppImage
-```
+### 配布とライセンス
 
-[Google に接続](#google-に接続)したら、「接続を解除」は押さずにアプリを通常終了し、再起動します。「ログイン中」に同じチャンネル名が表示されれば、接続の保存と復元は成功です。ストアのロックで復元できない場合は、ロックを解除して「復元を再試行」を押してください。
-
-### Google に接続
-
-1. Google Cloud プロジェクトで YouTube Data API v3 を有効にし、OAuth の同意画面を設定します。テスト公開のプロジェクトでは、接続する Google アカウントをテストユーザーに追加します。[OAuth クライアントの作成手順](https://developers.google.com/identity/protocols/oauth2/native-app)
-2. 「デスクトップ アプリ」タイプの OAuth クライアントを作成し、JSON をダウンロードします。
-3. アプリの「Google に接続」で JSON を選択し、「ブラウザーで認証」を押します。既定のブラウザーで編集するチャンネルへのアクセスを許可します。
-
-接続をやり直すには、アプリの「Google に接続」で「キャンセル」を押すか、Esc キーを押します。ファイル選択中は先に選択画面を閉じ、ブラウザーで認証中はアプリに戻って操作してください。キャンセルしてもブラウザーのタブは閉じず、既存のアクセス許可や下書き、最終回の設定はそのままです。
-
-OAuth クライアント情報と更新トークンは、macOS のキーチェーン、Windows の資格情報マネージャー、または Linux の Secret Service に保存します。再起動時は、保存した認証情報から同じチャンネルへの接続を復元します。通信できない場合や資格情報ストアがロックされている場合は、利用できる状態にして「復元を再試行」を押してください。認可が失効している場合は「Google に接続」から再ログインしてください。
-
-アプリを複数起動した場合は、1つのアプリが Google 接続を管理します。別のアプリに切り替えるには、接続を管理しているアプリを終了してから「復元を再試行」を押してください。
-
-「接続を解除」では Google Cloud プロジェクトに付与した許可を取り消し、保存した認証情報と未適用の下書きを消去します。解除にはインターネット接続が必要です。Google アカウント側で許可を取り消した場合も、認証情報の失効を確認できた時点でこれらのデータを消去します。どちらの場合も、概要欄テンプレート、最終回の設定、チャンネルごとの前回の選択は端末に残ります。[Google アカウントの接続管理](https://myaccount.google.com/connections)
-
-## 編集と保存
-
-Google に接続し、チャンネルが所有するプレイリストから編集対象を選びます。候補はプレイリスト名の一部を入力して絞り込めます。次回の起動時は、Google 接続を復元し、同じチャンネルで前回のプレイリストを読み込めた場合に自動で開きます。開けない場合は候補から選び直せます。
-
-最終回の設定と概要欄テンプレートは、チャンネルとプレイリストの ID ごとにこの端末に自動保存します。
-
-所有一覧にないプレイリストは YouTube に個別に問い合わせ、削除を確認できた場合だけ、そのプレイリストの保存設定と前回の選択を消去します。検索で非表示になったり、通信に失敗したりしても設定は残ります。
-
-### 概要欄の下書き
-
-「概要欄テンプレート」でヘッダーとフッターに文章を入力します。「全件の下書きを作成」を押すと、YouTube から読み込んだ本文の前後にそれぞれの文章が入ります。空欄は省きます。
-
-テンプレートにはヘッダー、フッター、前後の動画リンクの書式を保存します。ヘッダーを空にすると、次回も空欄で開きます。4つの欄をすべて初期値に戻すと、そのテンプレートの保存データを消去します。未適用の下書きは保存しません。復元時に下書きの作成や YouTube への適用は行いません。
-
-ヘッダーとフッターの `{{PREV}}` には前の動画、`{{NEXT}}` には次の動画のリンクが入ります。
-
-「前後の動画リンクの書式」では、リンクごとに見出しや改行を指定できます。初期値の `{{URL}}` は動画の URL に置き換わります。例えば「次の動画」の書式を `次の動画 {{URL}}` にしたら、ヘッダーには `{{NEXT}}` だけを書きます。前後のどちらかの書式を空にすると、そのリンクは出力されません。
-
-- 限定公開は参照先から外します。次の動画が未公開なら `********` を表示します。
-- 前の公開動画がない場合や最終回の次の動画については、見出しを含めた書式全体を省きます。変数だけの行は削除し、ほかの文章や元の空行は残します。
-- 同じ動画が複数の位置にあり、前後の動画を特定できない場合は、警告を確認して必要なリンクを手入力してください。
-
-右側の「編集後」では、動画ごとにタイトルと概要欄のボディを編集できます。ヘッダーとフッターは読み取り専用で、文章を選択してコピーできます。変更するには、上部の「概要欄テンプレート」を編集してから、「この動画にテンプレートを反映」または「全件の下書きを作成」を押します。
-
-概要欄を開くと、現在のテンプレートを展開した内容と先頭・末尾が行単位で完全に一致する部分だけをヘッダー・フッターに分け、残りはボディにそのまま表示します。Tab キーで3つの欄を移動できます。「適用」を押すと、ヘッダー、ボディ、フッターの順に1本の概要欄として保存されます。
-
-再作成で概要欄の手編集が失われる場合は、上書きする件数を表示します。「キャンセル」または Esc で全件の下書きがそのまま残ります。タイトルは再作成の対象外です。テンプレートや前後リンクの変更後に手編集を残すには、リンク先を確認して「手入力した下書きを使う」を押します。
-
-概要欄は変数の展開後に UTF-8 で 5,000 バイト以内に収めてください。同じプレイリストで、保存した生成結果とヘッダー・フッターのテンプレートが変わっていない間は、リンクの書式を変更しても生成前の本文からリンクを作り直します。アプリを終了したり、別のプレイリストに切り替えたりした後は、文章中の古いリンクが残っていないか確認してください。
-
-最終回が「指定なし」のときは、一覧末尾の「新規投稿の概要欄」の右にあるコピーアイコンで、生成された概要欄を改行ごとコピーできます。YouTube Studio で作成中の動画・ライブに貼り付けて使います。
-
-### 動画ごとの操作と保存
-
-各動画の公開状態の右に、左から次のアイコンが並びます。マウスを置くか、Tab キーでフォーカスすると操作名が表示されます。
-
-1. 動画の短縮リンク（`https://youtu.be/動画ID`）をコピーします。
-2. 既定のブラウザーで動画を開きます。
-3. 既定のブラウザーで YouTube Studio の動画詳細を開きます。
-4. この動画の概要欄だけにテンプレートを反映します。手編集が失われる場合は確認します。
-5. この動画のタイトル・概要欄・公開状態・配信状況を取得します。未適用の編集を置き換える場合は「置き換えて更新」で確定します。プレイリストの順序や追加・削除を反映するには、同じプレイリストを選び直してください。
-
-いずれのアイコンも YouTube に書き込みません。動画 ID がない行にはアイコンが表示されません。
-
-「適用」を押すと、保存前に YouTube の最新内容を確認します。変更があれば最新内容と下書きを比較し、「上書きして適用」でアプリで編集した項目だけを保存できます。確認中に再び内容が変わった場合はもう一度確認します。「キャンセル」または Esc で保存を中止して下書きを残せます。
-
-「まとめて適用」で競合した動画は、行内の「最新の内容を基準にする」で下書きを見直してください。一括保存で失敗した項目は「再試行」で保存できます。
-
-YouTube の「動画の言語」が「該当なし」（`zxx`）のときだけ、保存時にその動画の「タイトルと説明の言語」を「動画の言語」にも設定します。たとえば、タイトルと説明が日本語なら、保存後の動画の言語も日本語になります。個別適用・まとめて適用の両方が対象です。タイトルと説明の言語が未設定または「該当なし」の場合は、その動画の更新を止めて下書きを残します。YouTube Studio で言語を設定してから再度適用してください。
-
-## バージョンの確認と更新
-
-未適用の下書きは終了時に消えます。残したい内容をテキストファイルなどにコピーしてください。
-
-### Homebrew で更新する
-
-Homebrew でインストールした場合は、アプリを終了してから次のコマンドを実行します。
-
-```sh
-brew update
-brew upgrade --cask mizucopo/tap/youtube-playlist-metadata-editor
-```
-
-### アプリから更新を確認する
-
-起動時に新しい安定版を確認します。未適用の下書きやテンプレートの編集がある間は案内を保留します。Google への接続は不要です。
-
-手動で確認するには、メイン画面の右下にあるバージョンをクリックするか、Tab キーで選んで Enter または Space を押します。「あとで」または Esc で案内を閉じられます。「このバージョンはスキップ」を選んだ版も手動で確認できます。
-
-「ダウンロード」を押し、製品 ZIP の保存先を選びます。保存後はアプリを終了し、ZIP を新しいフォルダーに展開して[端末に合う手順で起動](#起動と-google-接続)してください。アプリの置き換えや再起動は自動では行いません。[更新画面の詳しい操作](docs/tauri-updater.md#更新画面の操作)
-
-## ソースからの起動
-
-ソースから起動する場合は、[.node-version](.node-version) と [rust-toolchain.toml](rust-toolchain.toml) の指定および OS ごとの開発依存を用意し、`npm ci` と `npm run tauri -- dev` を実行します。[Tauri の前提条件](https://v2.tauri.app/start/prerequisites/)
-
-個別適用でエラーが出た場合は、[診断用ビルドで HTTP 応答を確認する手順](docs/apply-diagnostics.md)を参照してください。
+- [採番・公開と失敗時の復旧](docs/release.md)
+  - [対応 OS 向け配布物の構成](docs/native-distribution-configuration.md)
+  - [Homebrew Tap への公開通知](docs/homebrew-tap-notification.md)
+- [サードパーティーライセンス](THIRD-PARTY-LICENSES.txt)
