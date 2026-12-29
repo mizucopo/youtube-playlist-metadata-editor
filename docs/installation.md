@@ -8,7 +8,7 @@ Homebrew で Tap の追加を求められた場合は `brew tap mizucopo/tap` �
 
 ZIP を展開した場合は、中の `YouTube Playlist Metadata Editor.app` を開きます。開発元を確認できないと表示されたら、配布元を確認し、Apple の案内に従います。[Mac でアプリを安全に開く](https://support.apple.com/ja-jp/102445)
 
-Homebrew で導入したアプリは、終了前に残したい下書きをコピーし、終了後に以下で更新します。ZIP で導入した場合は[アプリの更新画面](tauri-updater.md)を使えます。
+Homebrew で導入したアプリは、終了前に残したい下書きをコピーし、終了後に以下で更新します。ZIP で導入した場合は下の「アプリの更新画面と配布 ZIP の保存」を使えます。
 
 ```sh
 brew update
@@ -45,3 +45,7 @@ Google 接続に必要な既定のブラウザーと Secret Service は[接続�
 npm ci
 npm run tauri -- dev
 ```
+
+## 関連文書
+
+- [アプリの更新画面と配布 ZIP の保存](tauri-updater.md)

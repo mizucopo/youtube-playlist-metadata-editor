@@ -38,51 +38,9 @@ Windows には WebView2 Runtime、Linux には WebKitGTK 4.1 とデスクトッ�
 
 ## ドキュメント
 
-### 利用とトラブル対応
-
 - [OS 別の起動とソースからの実行](docs/installation.md)
 - [Google 接続の設定・復元・解除](docs/google-connection.md)
-- [プレイリストの編集・概要欄テンプレート・保存競合](docs/playlist-editing.md)
-  - [個別適用時の HTTP 応答の診断](docs/apply-diagnostics.md)
-- [アプリの更新画面と配布 ZIP の保存](docs/tauri-updater.md)
-
-### 開発と検証
-
-- [言語・ツール設定と製品側で管理する範囲](docs/language-configuration.md)
-  - [TypeScript と Tauri の品質チェック](.codex/languages/typescript.md)
-  - [Rust ツールチェーンとロックファイル](.codex/languages/rust.md)
-- [Tauri の画面・ダイアログ・キーボード操作の共通部品](docs/tauri-gui.md)
-- [OS の資格情報ストアと保管の契約テスト](docs/tauri-credentials.md)
-- [PR でのネイティブビルドと ZIP 起動検証](docs/native-pr-checks.md)
-- [依存関係のセキュリティ検査](docs/security-checks.md)
-
-### 変更の進め方
-
-- [エージェントの作業ルール](AGENTS.md)
-  - [用語と設計資料の扱い](docs/agents/domain.md)
-  - [作業範囲から選ぶ Codex スキル](docs/agents/skills.md)
-    - [Copier のローカル適用](.agents/skills/mz-apply-copier-template/SKILL.md)
-    - [Copier の定例更新 PR](.agents/skills/mzz-apply-copier-pr/SKILL.md)
-      - [テンプレート更新のレビュー指摘を追跡する手順](.agents/skills/mzz-apply-copier-pr/references/review-issue-cycle.md)
-    - [通常の実装 PR の完了手順](.agents/skills/mzz-finish-pr/SKILL.md)
-      - [PR 差分の自己レビュー](.agents/skills/mzz-finish-pr/references/candidate-review.md)
-      - [GitHub レビューの依頼と対応](.agents/skills/mzz-finish-pr/references/github-review-cycle.md)
-    - [コミットを作成するスキル](.agents/skills/mz-commit/SKILL.md)
-    - [既存コミットから PR を作成するスキル](.agents/skills/mz-create-pr/SKILL.md)
-  - [README と文書の整理方針](docs/agents/readme.md)
-- [Issue の運用と着手条件](docs/agents/issue-tracker.md)
-  - [Issue と PR のラベルの用途](docs/agents/triage-labels.md)
-- [PR の運用とリリース分類](CONTRIBUTING.md)
-  - [コミットの形式と手順](docs/agents/commits.md)
-  - [既存コミットから PR を作成する手順](docs/agents/create-pr.md)
-    - [公開判断・分類ラベル・完了条件](.agents/skills/mz-create-pr/references/release-classification.md)
-    - [PR のタイトル・本文・分類の更新](.agents/skills/mzz-finish-pr/references/pr-metadata.md)
-    - [PR 本文のひな形](.github/pull_request_template.md)
-  - [必須 CI と Codex レビューの確認](docs/agents/codex-review.md)
-
-### 配布とライセンス
-
-- [採番・公開と失敗時の復旧](docs/release.md)
-  - [対応 OS 向け配布物の構成](docs/native-distribution-configuration.md)
-  - [Homebrew Tap への公開通知](docs/homebrew-tap-notification.md)
+- [プレイリストを編集して YouTube に保存する](docs/playlist-editing.md)
+- [開発環境と品質チェック](docs/development.md)
+- [変更管理とリリース](docs/change-management.md)
 - [サードパーティーライセンス](THIRD-PARTY-LICENSES.txt)
