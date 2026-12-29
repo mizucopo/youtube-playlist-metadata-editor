@@ -2,6 +2,10 @@
 
 YouTube のプレイリスト順に動画・ライブを並べ、タイトルと概要欄を比較しながらまとめて編集するデスクトップアプリです。
 
+![タイトルと概要欄の編集前後を左右に並べたメイン画面](docs/images/playlist-editor.png)
+
+架空のサンプルデータで「週末のパン作り」の動画 3 件に概要欄テンプレートを反映し、1 件目のタイトルと本文を編集した例です。
+
 ## インストール
 
 Apple Silicon 搭載の Mac では Homebrew でインストールできます。Finder の「アプリケーション」から YouTube Playlist Metadata Editor を開きます。
