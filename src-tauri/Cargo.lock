@@ -5403,7 +5403,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-playlist-metadata-editor"
-version = "5.0.6"
+version = "5.0.7"
 dependencies = [
  "axum",
  "base64 0.23.1",
