@@ -1,11 +1,12 @@
 mod connection_attempt;
 mod credential_store;
+mod http_client;
 mod oauth;
 mod update_commands;
 mod update_policy;
 mod youtube;
 
-use std::{fs::File, sync::Arc, time::Duration};
+use std::{fs::File, sync::Arc};
 
 use connection_attempt::ConnectionAttempts;
 use oauth::{Credentials, Session, TokenError};
@@ -412,9 +413,7 @@ async fn copy_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let client = Client::builder()
-        .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
+    let client = http_client::google()
         .build()
         .expect("failed to initialize the HTTP client");
     tauri::Builder::default()

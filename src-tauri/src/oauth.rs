@@ -334,6 +334,48 @@ async fn decode_token(response: reqwest::Response) -> Result<TokenResponse, Toke
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn refresh_and_revoke_post_encoded_forms_and_use_the_rotated_token() {
+        use axum::{http::HeaderMap, routing::post};
+
+        let app = Router::new()
+            .route(
+                "/token",
+                post(|headers: HeaderMap, body: String| async move {
+                    assert_eq!(headers["content-type"], "application/x-www-form-urlencoded");
+                    assert_eq!(
+                        body,
+                        concat!(
+                            "client_id=client&client_secret=a%2Bb+%26%3D",
+                            "&grant_type=refresh_token&refresh_token=old%2F%2B%3D"
+                        )
+                    );
+                    r#"{"access_token":"fresh","expires_in":3600,"refresh_token":"new+/="}"#
+                }),
+            )
+            .route(
+                "/revoke",
+                post(|headers: HeaderMap, body: String| async move {
+                    assert_eq!(headers["content-type"], "application/x-www-form-urlencoded");
+                    assert_eq!(body, "token=new%2B%2F%3D");
+                    (StatusCode::BAD_REQUEST, r#"{"error":"invalid_token"}"#)
+                }),
+            );
+        let server = crate::http_client::mock::MockHttps::start("oauth2.googleapis.com", app).await;
+        let client = server.client(crate::http_client::google());
+        let grant = StoredGrant {
+            credentials: Credentials {
+                client_id: "client".into(),
+                client_secret: "a+b &=".into(),
+            },
+            refresh_token: "old/+=".into(),
+        };
+        let session = Session::restore(&client, grant).await.unwrap();
+        assert_eq!(session.current_token(), "fresh");
+        assert!(session.grant_changed);
+        session.grant.revoke(&client).await.unwrap();
+    }
+
     fn token_response(status: StatusCode, body: &str) -> reqwest::Response {
         axum::http::Response::builder()
             .status(status)
@@ -431,7 +473,8 @@ mod tests {
                 client_id: "client".into(),
                 client_secret: "secret".into(),
             };
-            let result = authorize(&Client::new(), credentials, |url| {
+            let client = crate::http_client::google().build().unwrap();
+            let result = authorize(&client, credentials, |url| {
                 let url = Url::parse(url).unwrap();
                 assert_eq!(
                     url.origin().ascii_serialization(),
@@ -455,7 +498,8 @@ mod tests {
                     client_id: "client".into(),
                     client_secret: "secret".into(),
                 };
-                authorize(&Client::new(), credentials, |url| {
+                let client = crate::http_client::google().build().unwrap();
+                authorize(&client, credentials, |url| {
                     let url = Url::parse(url).unwrap();
                     let (_, redirect) = url
                         .query_pairs()
