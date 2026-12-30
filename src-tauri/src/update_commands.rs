@@ -99,12 +99,14 @@ impl Release {
     }
 }
 
-fn client() -> Result<Client, &'static str> {
-    Client::builder()
+fn client_builder() -> reqwest::ClientBuilder {
+    crate::http_client::builder()
         .https_only(true)
         .user_agent(REPOSITORY)
-        .build()
-        .map_err(|_| NETWORK)
+}
+
+fn client() -> Result<Client, &'static str> {
+    client_builder().build().map_err(|_| NETWORK)
 }
 
 async fn latest(client: &Client) -> Result<Release, &'static str> {
@@ -448,6 +450,35 @@ mod tests {
         assert!(release.select("1.2.3", linux).is_err());
     }
 
+    #[tokio::test]
+    async fn update_checks_follow_https_redirects_with_the_repository_user_agent() {
+        use axum::{Router, http::HeaderMap, response::Redirect, routing::get};
+
+        let app = Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/releases/latest"),
+                get(|| async { Redirect::temporary("/release") }),
+            )
+            .route(
+                "/release",
+                get(|headers: HeaderMap| async move {
+                    assert_eq!(headers["user-agent"], REPOSITORY);
+                    r#"{"tag_name":"1.2.3","draft":false,"prerelease":false,"assets":[]}"#
+                }),
+            );
+        let server = crate::http_client::mock::MockHttps::start("api.github.com", app).await;
+        let client = server.client(client_builder());
+        assert_eq!(latest(&client).await.unwrap().tag_name, "1.2.3");
+        assert!(
+            client
+                .get("http://api.github.com/")
+                .send()
+                .await
+                .unwrap_err()
+                .is_builder()
+        );
+    }
+
     async fn response(status: u16, bytes: &'static str) -> reqwest::Response {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();
@@ -461,7 +492,7 @@ mod tests {
             )
             .unwrap();
         });
-        Client::builder()
+        crate::http_client::builder()
             .no_proxy()
             .build()
             .unwrap()

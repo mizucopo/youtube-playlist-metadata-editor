@@ -887,7 +887,7 @@ mod tests {
             }
             requests
         });
-        let client = Client::builder()
+        let client = crate::http_client::google()
             .no_proxy()
             .timeout(Duration::from_secs(5))
             .build()

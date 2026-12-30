@@ -2387,6 +2387,7 @@ MIT — MIT License
 - cc 1.12.0: https://crates.io/crates/cc/1.12.0
 - cfg-if 1.0.5: https://crates.io/crates/cfg-if/1.0.5
 - find-msvc-tools 0.1.16: https://crates.io/crates/find-msvc-tools/0.1.16
+- openssl-probe 0.2.2: https://crates.io/crates/openssl-probe/0.2.2
 - pkg-config 0.3.34: https://crates.io/crates/pkg-config/0.3.34
 - socket2 0.6.5: https://crates.io/crates/socket2/0.6.5
 
@@ -3189,6 +3190,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 MIT — MIT License
 - hyper-rustls 0.27.10: https://crates.io/crates/hyper-rustls/0.27.10
 - rustls 0.23.46: https://crates.io/crates/rustls/0.23.46
+- rustls-native-certs 0.8.5: https://crates.io/crates/rustls-native-certs/0.8.5
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 
@@ -3360,9 +3362,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 MIT — MIT License
-- reqwest 0.12.28: https://crates.io/crates/reqwest/0.12.28
+- reqwest 0.13.5: https://crates.io/crates/reqwest/0.13.5
 
-Copyright (c) 2016-2025 Sean McArthur
+Copyright (c) 2016-2026 Sean McArthur
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -3382,6 +3384,31 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
+
+MIT — MIT License
+- rustls-platform-verifier 0.7.1: https://crates.io/crates/rustls-platform-verifier/0.7.1
+
+MIT License
+
+Copyright (c) 2022 1Password
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 MIT — MIT License
 - sha2 0.11.3: https://crates.io/crates/sha2/0.11.3
@@ -6315,7 +6342,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 MIT — MIT License
 - base64 0.21.7: https://crates.io/crates/base64/0.21.7
-- base64 0.22.1: https://crates.io/crates/base64/0.22.1
 
 The MIT License (MIT)
 
